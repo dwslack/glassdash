@@ -25,6 +25,7 @@ from .learn import Tap
 from .vehicles import ProfileError, load_profile
 from .server import create_app
 from .sim import body as body_sim
+from .sim import scenarios
 from .sim.ecu import EcuSim
 from .sim.gps import DEFAULT_TRACK, GpsSim
 from .sim.route import Route, list_tracks, track_path
@@ -65,7 +66,8 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         if source == "sim":
             app_bus = can.Bus(interface="virtual", channel=SIM_CHANNEL)
             ecu_bus = can.Bus(interface="virtual", channel=SIM_CHANNEL)
-            vehicle = Vehicle(scenario=scenario)
+            vehicle = Vehicle()
+            scenarios.apply(vehicle, scenarios.get(scenario))
             vehicle.set_route(Route.load(track))
             app.state.vehicle = vehicle  # lets /api/sim/route switch routes live
             ecu = EcuSim(ecu_bus, vehicle).start()
@@ -75,6 +77,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
             async def drive():
                 while not stop.is_set():
                     vehicle.step(0.05)
+                    sig.sim = {"scenario": vehicle.scenario_id, "key_off": vehicle.key_off, "night": vehicle.night}
                     await asyncio.sleep(0.05)
 
             async def gps_feed():
@@ -159,8 +162,8 @@ def main() -> None:
     ap.add_argument("--data", type=Path, default=ROOT / "data", help="where trips are stored")
     ap.add_argument("--body-channel", default="can1",
                     help="socketcan interface on GM single-wire CAN for doors/lights; '' to disable (sim has its own)")
-    ap.add_argument("--scenario", choices=["", "overheat", "lowvolt", "oilpressure", "towing"], default="",
-                    help="sim only: inject a fault to test alerts")
+    ap.add_argument("--scenario", choices=["", *scenarios.IDS], default="",
+                    help="sim only: start in this test scenario (switch live on the Home page)")
     ap.add_argument("--gps", default="127.0.0.1:2947",
                     help="socketcan only: gpsd HOST:PORT for the real GPS; '' to disable")
     ap.add_argument("--nav-dir", type=Path, default=None, help="offline routing + search data (default DATA/nav)")

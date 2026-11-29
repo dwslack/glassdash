@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Switch dashd between the real truck and the built-in simulator, for bench testing.
 #   sudo glassdash-mode sim             fake truck + fake GPS driving a loop (no HAT or GPS needed)
-#   sudo glassdash-mode sim towing      same, with a scenario: overheat, lowvolt, oilpressure, towing
+#   sudo glassdash-mode sim towing      same, starting in a scenario: towing, overheat, lowvolt, oilpressure, parked, night
+#                                       (once running, scenarios switch live from the Home page, no restart)
 #   sudo glassdash-mode real            the truck's CAN bus + the USB GPS (the normal setting)
 #   glassdash-mode                      show which one is on
 # It edits DASHD_ARGS in /etc/glassdash/dashd.env (other arguments there are kept) and restarts
@@ -23,14 +24,14 @@ case "$mode" in
     fi
     exit 0 ;;
   sim|real) ;;
-  *) echo "usage: glassdash-mode [sim [overheat|lowvolt|oilpressure|towing] | real]" >&2; exit 2 ;;
+  *) echo "usage: glassdash-mode [sim [normal|towing|overheat|lowvolt|oilpressure|parked|night] | real]" >&2; exit 2 ;;
 esac
 [ "$(id -u)" = 0 ] || { echo "run with sudo: sudo glassdash-mode $*" >&2; exit 1; }
 
 args="$(others)"
 if [ "$mode" = sim ]; then
   scenario="${2:-}"
-  case "$scenario" in ""|overheat|lowvolt|oilpressure|towing) ;; *) echo "unknown scenario: $scenario" >&2; exit 2 ;; esac
+  case "$scenario" in ""|normal|towing|overheat|lowvolt|oilpressure|parked|night) ;; *) echo "unknown scenario: $scenario" >&2; exit 2 ;; esac
   args="${args:+$args }--source sim${scenario:+ --scenario $scenario}"
 fi
 if grep -q '^DASHD_ARGS=' "$ENV" 2>/dev/null; then

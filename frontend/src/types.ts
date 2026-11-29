@@ -21,6 +21,7 @@ export interface Snapshot {
   mil?: { mil: boolean; count: number } | null;
   body?: Body | null;
   nav?: NavState | null;
+  sim?: { scenario: string; key_off: boolean; night: boolean } | null; // only when dashd runs the simulator
 }
 
 export interface NavState {
