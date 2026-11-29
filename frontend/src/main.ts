@@ -1,9 +1,10 @@
 import "./style.css";
 import { mountAlerts } from "./alerts";
 import { mountDiag } from "./diag";
+import { mountHome } from "./home";
 import { mountLearn } from "./learn";
 import { mountMap } from "./map";
-import { mountNight } from "./night";
+import { forceNight, mountNight } from "./night";
 import { loadSettings } from "./settings";
 import { mountSettings } from "./settingsPage";
 import { mockStream } from "./mock";
@@ -39,12 +40,14 @@ const updateAlerts = mountAlerts(document.getElementById("alerts")!);
 const updateNight = mountNight(document.getElementById("dimmer")!);
 mountSettings(document.getElementById("settings")!);
 const learn = mountLearn(document.getElementById("learn")!);
+const home = mountHome(document.getElementById("home")!, toast);
 loadSettings();
 let lastGps = 0;
 
-// Views: #dash (default), #truck, #trips, #diag, #settings. The dash keeps updating while hidden so the map is current on return.
+// Views: #dash (default), #home (launcher + sim scenarios), #truck, #trips, #diag, #settings. The dash keeps updating while hidden so the map is current on return.
 const views: Record<string, { el: HTMLElement; onShow?: () => void }> = {
   dash: { el: document.getElementById("app")! },
+  home: { el: document.getElementById("home")!, onShow: home.show },
   trips: { el: document.getElementById("trips")!, onShow: trips.show },
   truck: { el: truckPage },
   diag: { el: document.getElementById("diag")!, onShow: diag.show },
@@ -68,7 +71,9 @@ async function onSnap(s: Snapshot) {
   updateAlerts(s);
   updateTruckMini(s);
   if (!truckPage.hidden) { updateTruckBig(s); updateTruckList(s); }
+  forceNight(!!s.sim?.night);
   updateNight(s.gps);
+  home.update(s);
   if (!debug.hidden) debug.textContent = JSON.stringify(s, null, 1);
   const now = performance.now();
   if (now - lastGps > 200) { lastGps = now; (await updateMapP)(s.gps, s.nav); }

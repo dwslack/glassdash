@@ -37,6 +37,11 @@ class Vehicle:
     ambient: float = 8.0  # a BC November day
     # Fault scenario for testing alerts: "", "overheat", "lowvolt", "oilpressure", "towing" (hot trans, high load).
     scenario: str = ""
+    scenario_t0: float = 0.0  # sim time the fault started, so a live switch ramps up from now
+    scenario_id: str = "normal"  # the Home page preset last loaded (see sim/scenarios.py)
+    key_off: bool = False  # forced key-off from the "Parked" scenario
+    key_off_t: float = 0.0
+    night: bool = False  # the "Night drive" scenario forces night mode on the screens
     # Body signals forced on/off from the UI (the "Map a signal" page can toggle them in the sim).
     body_overrides: dict = field(default_factory=dict)
     # Route mode: drive this route at its road speeds, park at the end, start over.
@@ -50,6 +55,20 @@ class Vehicle:
         "ECM": {"stored": ["P0171", "P0300", "P0420"], "pending": ["P0442"], "permanent": ["P0420"]},
         "TCM": {"stored": [], "pending": [], "permanent": []},
     })
+
+    def set_fault(self, fault: str) -> None:
+        if fault == self.scenario:
+            return
+        if self.scenario and not fault:
+            # Back to normal: settle at warm, healthy values now instead of over many minutes.
+            self.coolant, self.trans_temp = min(self.coolant, 92.0), min(self.trans_temp, 82.0)
+        self.scenario = fault
+        self.scenario_t0 = self.t
+
+    def set_key_off(self, off: bool) -> None:
+        if off and not self.key_off:
+            self.key_off_t = self.t
+        self.key_off = off
 
     def clear_dtcs(self, module: str) -> None:
         """Mode 04: stored and pending go; permanent codes stay, like a real ECU."""
@@ -115,6 +134,8 @@ class Vehicle:
         return self.route is not None and self.route.speeds is not None
 
     def parked(self) -> bool:
+        if self.key_off:
+            return True
         if self.route_mode:
             return self.park_started is not None
         return self.t % (self.cycle_s * DRIVE_LOOPS + PARK_S) >= self.cycle_s * DRIVE_LOOPS
@@ -122,6 +143,8 @@ class Vehicle:
     @property
     def parked_for(self) -> float:
         """Seconds since key-off, or -1 while driving."""
+        if self.key_off:
+            return self.t - self.key_off_t
         if self.route_mode:
             return self.t - self.park_started if self.park_started is not None else -1.0
         t = self.t % (self.cycle_s * DRIVE_LOOPS + PARK_S)
@@ -174,7 +197,9 @@ class Vehicle:
     def step(self, dt: float) -> None:
         self.t += dt
         prev = self.speed
-        if self.route_mode:
+        if self.key_off:
+            self.speed = 0.0
+        elif self.route_mode:
             self.speed = self._route_speed(dt)
             self.route_d = min(self.route.length, self.route_d + self.speed / 3.6 * dt)
         else:
@@ -186,7 +211,7 @@ class Vehicle:
         if self.fuel_l < TANK_L * 0.1:
             self.fuel_l = TANK_L * 0.95  # sim fill-up
         if self.engine_on:
-            coolant_target = 92 + (min(30.0, self.t / 4) if self.scenario == "overheat" else 0)
+            coolant_target = 92 + (min(30.0, (self.t - self.scenario_t0) / 4) if self.scenario == "overheat" else 0)
             self.coolant += (coolant_target - self.coolant) * (1 - math.exp(-dt / 90))
             if self.scenario == "towing":  # a trailer up the Coquihalla: the trans heats in a couple of minutes
                 self.trans_temp += (122 - self.trans_temp) * (1 - math.exp(-dt / 50))
