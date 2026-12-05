@@ -64,12 +64,15 @@ grep -q "Raspberry Pi 5" /proc/device-tree/model 2>/dev/null || warn "not a Pi 5
 # ---------------------------------------------------------------------------------------------
 step "1/8 packages"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q
-apt-get install -y -q --no-install-recommends \
+# Wait (up to 5 min) for another apt run to finish instead of failing on the dpkg lock: a dropped
+# ssh can leave an earlier setup's apt-get running, and Pi OS runs its own updates at boot.
+apt_get() { apt-get -o DPkg::Lock::Timeout=300 "$@"; }
+apt_get update -q
+apt_get install -y -q --no-install-recommends \
   python3 python3-venv python3-dev build-essential git rsync curl jq \
   nodejs npm can-utils iproute2 gpsd gpsd-clients chrony mkcert libnss3-tools avahi-daemon network-manager ffmpeg
 # Camera tools for the optional dashcam (docs/dashcam.md); without a camera fitted they do nothing.
-apt-get install -y -q --no-install-recommends rpicam-apps-lite \
+apt_get install -y -q --no-install-recommends rpicam-apps-lite \
   || warn "couldn't install rpicam-apps-lite: the dashcam won't work (everything else does)"
 
 # ---------------------------------------------------------------------------------------------
@@ -261,7 +264,7 @@ if [ -z "$PIVOICE" ]; then
 fi
 if [ "$PIVOICE" = 1 ]; then
   step "pi voice: speech recognition + voice through a USB speakerphone"
-  apt-get install -y -q --no-install-recommends alsa-utils
+  apt_get install -y -q --no-install-recommends alsa-utils
   usermod -aG audio glassdash
   "$APP/.venv/bin/pip" install -q "faster-whisper>=1.1" "piper-tts>=1.3"
   VDIR="$DATA/voice"
@@ -318,7 +321,7 @@ if [ -z "$KIOSK" ]; then
 fi
 if [ "$KIOSK" = 1 ]; then
   step "kiosk: dash full screen on the Pi's own screen"
-  apt-get install -y -q --no-install-recommends cage chromium wlr-randr fonts-dejavu-core
+  apt_get install -y -q --no-install-recommends cage chromium wlr-randr fonts-dejavu-core
   id kiosk >/dev/null 2>&1 || useradd --system --create-home --home-dir /home/kiosk --shell /bin/bash kiosk   # no password: nobody can log in as it
   usermod -aG video,render,input kiosk
   [ -f "$ETC/kiosk.env" ] || printf '# 0, 90, 180 or 270 (Touch Display 2 is portrait; 90 or 270 = landscape)\nKIOSK_ROTATE=270\nKIOSK_URL=https://localhost:8000\n' >"$ETC/kiosk.env"
