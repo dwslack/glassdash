@@ -330,6 +330,12 @@ def create_app(
         n = need_nav()
         return {"route_id": n.route_id if n.nav else None, "points": n.route_points()}
 
+    @app.get("/api/nav/steps")
+    def nav_steps():
+        """The turn-by-turn list for the current route (the dash marks progress with nav.step / nav.done_m)."""
+        n = need_nav()
+        return {"route_id": n.route_id if n.nav else None, "steps": n.route_steps()}
+
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
         await socket.accept()

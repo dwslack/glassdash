@@ -77,6 +77,10 @@ These signals aren't on the OBD diagnostic bus. They're on GM's **single-wire CA
 - Odometer figures are only as good as the last reading typed in. If the dash started counting partway through the period, the PDF gives its first figure and the date.
 - Range = fuel level x tank (98 L, set in Settings) / economy, using this drive once it has 5 km, else Trip A, else 14 L/100 km.
 
+## Roadmap
+
+What's planned next, in priority order: [docs/roadmap.md](docs/roadmap.md).
+
 ## On the Pi
 
 [docs/pi-setup.md](docs/pi-setup.md) turns a fresh Raspberry Pi OS card into a running dash with one script (`pi/setup.sh`): CAN HAT, GPS, HTTPS, a WiFi hotspot for the iPad and autostart, plus a bench self-check.
