@@ -11,6 +11,11 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>Glass dash</title>
+    <script>
+      // Old Safari (iPad 2 and other iOS 9/10 devices) can't run this dash: send it to the plain gauges page.
+      // ?full=1 skips the check.
+      if ((!window.fetch || !window.Promise) && !/[?&]full=1/.test(location.search)) location.replace("/legacy.html");
+    </script>
   </head>
   <body>
     <main id="app">

@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en" manifest="/legacy.appcache">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Gauges">
+<meta name="format-detection" content="telephone=no">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<title>Glass dash gauges</title>
+<!--
+  Gauges-only dash for old iPads (iPad 2 and friends, stuck on iOS 9 Safari).
+  The main dash needs WebGL 2 and a modern browser, so this page is separate and deliberately plain:
+  ES5 only (no let/const, arrow functions, template strings, fetch or promises), no map, no build step.
+  Data: the same /ws snapshot stream as the main dash, at 4 a second; falls back to polling /api/snapshot.
+  Offline: the application cache (/legacy.appcache) keeps a copy, so the Home Screen icon opens a
+  "waiting for the truck" screen while the Pi boots. Setup steps: docs/pi-setup.md, section 7c.
+-->
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: #0b1118; color: #e8eef4; overflow: hidden;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-text-size-adjust: 100%;
+    -webkit-user-select: none; -webkit-tap-highlight-color: rgba(0,0,0,0); }
+  #wrap { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: -webkit-box; display: -webkit-flex; display: flex;
+    -webkit-flex-direction: column; flex-direction: column; }
+
+  /* Next turn */
+  #nav { display: none; background: #12341f; padding: 1.2vh 2vw; -webkit-align-items: center; align-items: center; }
+  #nav.on { display: -webkit-flex; display: flex; }
+  #nav.off-route { background: #4a3410; }
+  #nav .arrow { font-size: 7vh; line-height: 1; width: 9vh; text-align: center; font-weight: bold; }
+  #nav .what { -webkit-flex: 1; flex: 1; padding: 0 2vw; min-width: 0; }
+  #nav .dist { font-size: 4.6vh; font-weight: bold; }
+  #nav .instr { font-size: 3vh; color: #cfe8d8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #nav .left { text-align: right; font-size: 2.6vh; color: #cfe8d8; white-space: nowrap; }
+  #nav .left b { display: block; font-size: 3.4vh; color: #fff; }
+
+  #main { -webkit-flex: 1; flex: 1; display: -webkit-flex; display: flex; min-height: 0; }
+  #hero { width: 42%; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column;
+    -webkit-justify-content: center; justify-content: center; padding: 0 3vw; }
+  #speed { font-size: 26vh; line-height: .9; font-weight: 300; letter-spacing: -.02em; }
+  #speed-u { font-size: 3vh; color: #8a9bab; margin: 0 0 4vh .4vw; }
+  .bar { position: relative; height: 3.2vh; background: #1c2833; border-radius: 1.6vh; overflow: hidden; }
+  .bar i { position: absolute; top: 0; bottom: 0; left: 0; display: block; }
+  #rpm-fill { background: #3fa7ff; width: 0; }
+  #rpm-red { background: #5a1f24; right: 0; left: auto; }
+  #hero.warn #rpm-fill { background: #f5b84a; }
+  #hero.bad #rpm-fill { background: #ff5d5d; }
+  #rpm { font-size: 4.4vh; margin-top: 1.2vh; }
+  #rpm small, .tile small { font-size: .55em; color: #8a9bab; margin-left: .3em; }
+
+  #tiles { -webkit-flex: 1; flex: 1; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap;
+    -webkit-align-content: stretch; align-content: stretch; padding: 1vh 1.5vw 1vh 0; }
+  .tile { width: 47%; margin: 0.8vh 1.5%; background: #121b24; border-radius: 1.4vh; padding: 1.2vh 1.4vw;
+    box-sizing: border-box; -webkit-box-sizing: border-box; border: .4vh solid #121b24; }
+  .tile .lbl { font-size: 2.2vh; color: #8a9bab; text-transform: uppercase; letter-spacing: .05em; }
+  .tile .v { font-size: 6.4vh; font-weight: 500; line-height: 1.15; }
+  .tile .sub { font-size: 2.1vh; color: #6b7c8c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile.warn { border-color: #f5b84a; } .tile.warn .v { color: #f5b84a; }
+  .tile.bad { border-color: #ff5d5d; background: #3a1418; } .tile.bad .v { color: #ff8080; }
+  .tile.off .v { color: #45535f; }
+
+  #alerts .a { padding: 1.4vh 2vw; font-size: 3vh; font-weight: bold; }
+  #alerts .warn { background: #5a4310; color: #ffe3a8; }
+  #alerts .bad { background: #8a1c24; color: #fff; }
+
+  #status { display: -webkit-flex; display: flex; padding: .8vh 2vw; font-size: 2.2vh; color: #6b7c8c; background: #080d12; }
+  #status span { margin-right: 3vw; }
+  #status .grow { -webkit-flex: 1; flex: 1; }
+  #status a { color: #6b7c8c; }
+  #conn.ok { color: #39d98a; } #conn.bad { color: #ff6b6b; }
+
+  #waiting { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #0b1118; text-align: center;
+    padding-top: 30vh; display: none; }
+  #waiting.on { display: block; }
+  #waiting h1 { font-weight: 300; font-size: 5vh; margin: 0 0 2vh; }
+  #waiting p { color: #8a9bab; font-size: 2.6vh; margin: 0 10vw; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="nav"><div class="arrow" id="nav-arrow"></div>
+    <div class="what"><div class="dist" id="nav-dist"></div><div class="instr" id="nav-instr"></div></div>
+    <div class="left" id="nav-left"></div></div>
+  <div id="main">
+    <div id="hero">
+      <div id="speed">--</div><div id="speed-u">km/h</div>
+      <div class="bar"><i id="rpm-red"></i><i id="rpm-fill"></i></div>
+      <div id="rpm">--<small>rpm</small></div>
+    </div>
+    <div id="tiles"></div>
+  </div>
+  <div id="alerts"></div>
+  <div id="status"><span id="conn">connecting</span><span id="trip"></span><span class="grow"></span>
+    <span id="clock"></span><a href="/?full=1">full dash</a></div>
+</div>
+<div id="waiting" class="on"><h1>Waiting for the truck</h1>
+  <p>The gauges show up by themselves once the iPad is on the glass dash WiFi and the Pi has started.</p>
+  <p id="waiting-detail" style="margin-top:2vh;font-size:2.2vh;color:#56636f"></p></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+
+  // Same defaults as the main dash (frontend/src/settings.ts); the Pi's Settings override them.
+  var cfg = { coolant_warn: 108, coolant_bad: 115, trans_warn: 110, trans_bad: 125, volts_low: 13.2, volts_bad: 12.5,
+    volts_high: 15.2, oil_pressure_min: 70, oil_temp_warn: 135 };
+  var gauges = { rpm_max: 6000, shift_rpm: 4800, redline_rpm: 5600 };
+
+  // ---------- tiny XHR helper (no fetch on iOS 9) ----------
+  function getJSON(url, ok, fail) {
+    var x = new XMLHttpRequest();
+    x.open("GET", url, true);
+    x.timeout = 4000;
+    x.onload = function () {
+      if (x.status >= 200 && x.status < 300) {
+        var d; try { d = JSON.parse(x.responseText); } catch (e) { if (fail) fail(); return; }
+        ok(d);
+      } else if (fail) fail();
+    };
+    x.onerror = x.ontimeout = function () { if (fail) fail(); };
+    x.send();
+  }
+  function loadConfig() {
+    getJSON("/api/settings", function (s) { for (var k in cfg) if (typeof s[k] === "number") cfg[k] = s[k]; });
+    getJSON("/api/vehicle", function (v) {
+      var g = v && (v.gauges || (v.profile && v.profile.gauges));
+      if (g) for (var k in gauges) if (typeof g[k] === "number") gauges[k] = g[k];
+      $("rpm-red").style.width = (100 * (1 - gauges.redline_rpm / gauges.rpm_max)).toFixed(1) + "%";
+    });
+  }
+
+  // ---------- tiles ----------
+  var TILES = [
+    { id: "coolant", label: "Coolant", unit: "°C" },
+    { id: "trans_temp", label: "Trans temp", unit: "°C" },
+    { id: "oil_temp", label: "Oil temp", unit: "°C" },
+    { id: "oil_pressure", label: "Oil pressure", unit: "kPa" },
+    { id: "voltage", label: "Battery", unit: "V", dec: 1 },
+    { id: "fuel_level", label: "Fuel", unit: "%" },
+    { id: "engine_load", label: "Engine load", unit: "%" },
+    { id: "intake_temp", label: "Intake air", unit: "°C" }
+  ];
+  var tileEls = {};
+  (function build() {
+    var root = $("tiles");
+    for (var i = 0; i < TILES.length; i++) {
+      var t = TILES[i], el = document.createElement("div");
+      el.className = "tile off";
+      el.innerHTML = '<div class="lbl"></div><div class="v">--</div><div class="sub"></div>';
+      el.firstChild.textContent = t.label;
+      root.appendChild(el);
+      tileEls[t.id] = { el: el, v: el.childNodes[1], sub: el.childNodes[2], spec: t };
+    }
+  })();
+
+  function setTile(id, value, level, sub) {
+    var t = tileEls[id];
+    if (value === undefined) { t.v.textContent = "--"; t.el.className = "tile off"; t.sub.textContent = sub || ""; return; }
+    t.v.innerHTML = "";
+    t.v.appendChild(document.createTextNode(value.toFixed(t.spec.dec || 0)));
+    var u = document.createElement("small"); u.textContent = t.spec.unit; t.v.appendChild(u);
+    t.el.className = "tile " + (level || "ok");
+    t.sub.textContent = sub || "";
+  }
+
+  // ---------- nav ----------
+  function arrowFor(n) {
+    var m = (n.modifier || "").toLowerCase(), ty = (n.type || "").toLowerCase();
+    if (ty === "arrive") return "◉";
+    if (ty === "roundabout" || ty === "rotary" || ty === "exit roundabout") return "⟳";
+    if (m === "uturn") return "↶";
+    if (m === "sharp left" || m === "left") return "←";
+    if (m === "sharp right" || m === "right") return "→";
+    if (m === "slight left") return "↖";
+    if (m === "slight right") return "↗";
+    return "↑";
+  }
+  function fmtDist(m) {
+    if (m >= 10000) return Math.round(m / 1000) + " km";
+    if (m >= 950) return (m / 1000).toFixed(1) + " km";
+    if (m >= 100) return Math.round(m / 50) * 50 + " m";
+    return Math.max(0, Math.round(m / 10) * 10) + " m";
+  }
+  function hhmm(ts) {
+    var d = new Date(ts * 1000), h = d.getHours(), mi = d.getMinutes();
+    return h + ":" + (mi < 10 ? "0" : "") + mi;
+  }
+  function renderNav(nav) {
+    var box = $("nav");
+    if (!nav) { box.className = ""; return; }
+    box.className = "on" + (nav.status === "offroute" || nav.rerouting ? " off-route" : "");
+    if (nav.status === "arrived") {
+      $("nav-arrow").textContent = "◉"; $("nav-dist").textContent = "Arrived";
+      $("nav-instr").textContent = (nav.dest && nav.dest.name) || ""; $("nav-left").textContent = ""; return;
+    }
+    if (nav.rerouting || nav.status === "offroute") {
+      $("nav-arrow").textContent = "↺"; $("nav-dist").textContent = "Rerouting";
+      $("nav-instr").textContent = nav.error || "Off the route"; return;
+    }
+    var n = nav.next || {};
+    $("nav-arrow").textContent = arrowFor(n);
+    $("nav-dist").textContent = fmtDist(n.distance_m || 0);
+    var instr = n.instruction || n.text || "";
+    if (n.exit_number && instr.indexOf(n.exit_number) < 0) instr = "Exit " + n.exit_number + ": " + instr;
+    $("nav-instr").textContent = instr;
+    var left = $("nav-left"); left.innerHTML = "";
+    var b = document.createElement("b"); b.textContent = nav.eta_ts ? "ETA " + hhmm(nav.eta_ts) : "";
+    left.appendChild(b);
+    left.appendChild(document.createTextNode(fmtDist(nav.remaining_m || 0) + " to go"));
+  }
+
+  // ---------- alerts (same rules as frontend/src/alerts.ts, minus the ones that need the main dash) ----------
+  function alertsFor(s, v, running, speed) {
+    var out = [];
+    function add(level, text) { out.push({ level: level, text: text }); }
+    var ct = v("coolant"), tt = v("trans_temp"), volts = v("voltage"), op = v("oil_pressure"), ot = v("oil_temp");
+    if (ct !== undefined && ct >= cfg.coolant_bad) add("bad", "Engine overheating: coolant " + ct.toFixed(0) + "°C. Pull over and idle or shut off.");
+    else if (ct !== undefined && ct >= cfg.coolant_warn) add("warn", "Coolant hot: " + ct.toFixed(0) + "°C");
+    if (tt !== undefined && tt >= cfg.trans_bad) add("bad", "Transmission overheating: " + tt.toFixed(0) + "°C. Ease off and let it cool.");
+    else if (tt !== undefined && tt >= cfg.trans_warn) add("warn", "Transmission hot: " + tt.toFixed(0) + "°C");
+    if (running && volts !== undefined) {
+      if (volts < cfg.volts_bad) add("bad", "Not charging: " + volts.toFixed(1) + " V with the engine running.");
+      else if (volts < cfg.volts_low) add("warn", "Low charging voltage: " + volts.toFixed(1) + " V");
+      else if (volts > cfg.volts_high) add("warn", "High voltage: " + volts.toFixed(1) + " V");
+    }
+    if (running && op !== undefined && op < cfg.oil_pressure_min) add("bad", "Low oil pressure: " + op.toFixed(0) + " kPa. Stop the engine.");
+    if (ot !== undefined && ot >= cfg.oil_temp_warn) add("warn", "Oil hot: " + ot.toFixed(0) + "°C");
+    var b = s.body;
+    if (b && speed > 5) {
+      var open = [], doors = ["door_driver", "door_passenger", "door_rear_left", "door_rear_right"];
+      for (var i = 0; i < doors.length; i++) if (b[doors[i]]) open.push(doors[i].replace("door_", "").replace("_", " "));
+      if (open.length) add("bad", "Door open while moving (" + open.join(", ") + ")");
+      if (b.hood) add("bad", "Hood open while moving");
+      if (b.tailgate) add("warn", "Tailgate open");
+      if (b.parking_brake) add("warn", "Parking brake on while moving");
+    }
+    var drift = (s.health && s.health.drifting) || [];
+    for (var j = 0; j < drift.length; j++) add("warn", drift[j].text);
+    if (s.mil && s.mil.mil) add("warn", "Check engine light is on (" + s.mil.count + " code" + (s.mil.count === 1 ? "" : "s") + ")");
+    return out;
+  }
+  var lastAlerts = "";
+  function renderAlerts(list) {
+    var key = "";
+    for (var i = 0; i < list.length; i++) key += list[i].level + list[i].text + "|";
+    if (key === lastAlerts) return;
+    lastAlerts = key;
+    var root = $("alerts"); root.innerHTML = "";
+    // Bad first, and at most three, so the gauges stay on screen.
+    list.sort(function (a, b) { return (a.level === "bad" ? 0 : 1) - (b.level === "bad" ? 0 : 1); });
+    for (var k = 0; k < list.length && k < 3; k++) {
+      var el = document.createElement("div");
+      el.className = "a " + list[k].level; el.textContent = list[k].text; root.appendChild(el);
+    }
+  }
+
+  // ---------- render one snapshot ----------
+  var lastData = 0;
+  function render(s) {
+    lastData = Date.now();
+    $("waiting").className = "";
+    var sigs = s.signals || {};
+    function v(k) { var x = sigs[k]; return x && !x.stale ? x.value : undefined; }
+    var rpm = v("rpm"), running = rpm !== undefined && rpm > 300;
+    var speed = v("speed");
+    if (speed === undefined && s.gps && typeof s.gps.speed === "number") speed = s.gps.speed;
+
+    $("speed").textContent = speed === undefined ? "--" : Math.round(speed);
+    $("rpm").firstChild.nodeValue = rpm === undefined ? "--" : String(Math.round(rpm / 50) * 50);
+    $("rpm-fill").style.width = (rpm === undefined ? 0 : Math.min(100, 100 * rpm / gauges.rpm_max)).toFixed(1) + "%";
+    $("hero").className = rpm === undefined ? "" : rpm >= gauges.redline_rpm ? "bad" : rpm >= gauges.shift_rpm ? "warn" : "";
+
+    var x;
+    x = v("coolant"); setTile("coolant", x, x === undefined ? 0 : x >= cfg.coolant_bad ? "bad" : x >= cfg.coolant_warn ? "warn" : "ok");
+    x = v("trans_temp"); setTile("trans_temp", x, x === undefined ? 0 : x >= cfg.trans_bad ? "bad" : x >= cfg.trans_warn ? "warn" : "ok");
+    x = v("oil_temp"); setTile("oil_temp", x, x === undefined ? 0 : x >= cfg.oil_temp_warn ? "warn" : "ok");
+    x = v("oil_pressure"); setTile("oil_pressure", x, running && x !== undefined && x < cfg.oil_pressure_min ? "bad" : "ok", "unverified PID");
+    x = v("voltage");
+    setTile("voltage", x, !running || x === undefined ? "ok" : x < cfg.volts_bad ? "bad" : (x < cfg.volts_low || x > cfg.volts_high) ? "warn" : "ok",
+      running ? "charging" : "engine off");
+    x = v("fuel_level");
+    var range = s.trip && s.trip.range_km != null ? "about " + s.trip.range_km + " km left" : "";
+    setTile("fuel_level", x, x === undefined ? 0 : x < 8 ? "bad" : x < 15 ? "warn" : "ok", range);
+    x = v("engine_load"); setTile("engine_load", x, "ok", v("throttle") !== undefined ? "throttle " + Math.round(v("throttle")) + "%" : "");
+    x = v("intake_temp"); setTile("intake_temp", x, "ok", v("ambient_temp") !== undefined ? "outside " + Math.round(v("ambient_temp")) + "°C" : "");
+
+    var t = s.trip, cur = t && t.current;
+    var tripText = "";
+    if (cur) tripText = "Trip " + cur.distance_km.toFixed(1) + " km";
+    if (t && t.instant_l_per_100km != null && speed > 5) tripText += "  ·  " + t.instant_l_per_100km.toFixed(1) + " L/100 km";
+    $("trip").textContent = tripText;
+
+    renderNav(s.nav);
+    renderAlerts(alertsFor(s, v, running, speed || 0));
+  }
+
+  // ---------- data: WebSocket at 4 Hz, polling as the fallback ----------
+  var ws = null, wsOpen = false, polling = false, pollTimer = null, wsTimer = null;
+  function setConn(text, cls) { var c = $("conn"); c.textContent = text; c.className = cls || ""; }
+
+  function connectWs() {
+    clearTimeout(wsTimer);
+    if (!window.WebSocket) { startPoll(); return; }
+    try {
+      ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws?hz=4");
+    } catch (e) { startPoll(); wsTimer = setTimeout(connectWs, 10000); return; }
+    var opened = false;
+    ws.onopen = function () { opened = wsOpen = true; stopPoll(); setConn("live", "ok"); loadConfig(); };
+    ws.onmessage = function (e) { var d; try { d = JSON.parse(e.data); } catch (err) { return; } render(d); };
+    ws.onclose = function () {
+      wsOpen = false; ws = null;
+      startPoll();
+      wsTimer = setTimeout(connectWs, opened ? 2000 : 8000);
+    };
+  }
+  function startPoll() {
+    if (polling) return;
+    polling = true;
+    (function tick() {
+      if (!polling) return;
+      getJSON("/api/snapshot", function (d) {
+        if (!polling) return;
+        render(d); setConn("live (polling)", "ok");
+        pollTimer = setTimeout(tick, 500);
+      }, function () { pollTimer = setTimeout(tick, 2000); });
+    })();
+  }
+  function stopPoll() { polling = false; clearTimeout(pollTimer); }
+
+  // Nothing for 4 s: say so (the Pi is off, booting, or the WiFi dropped).
+  setInterval(function () {
+    var d = new Date(), m = d.getMinutes();
+    $("clock").textContent = d.getHours() + ":" + (m < 10 ? "0" : "") + m;
+    var age = Date.now() - lastData;
+    if (age > 4000) {
+      setConn("no data", "bad");
+      if (lastData === 0 || age > 15000) {
+        $("waiting").className = "on";
+        $("waiting-detail").textContent = lastData ? "Last data " + Math.round(age / 1000) + " s ago." : "";
+      }
+      // Kick a stuck socket (iOS can leave one half-open after sleep).
+      if (wsOpen && ws && age > 8000) { try { ws.close(); } catch (e) {} }
+    }
+  }, 1000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && !wsOpen) { clearTimeout(wsTimer); connectWs(); }
+  });
+
+  // A new version arrived in the background (application cache): switch to it.
+  if (window.applicationCache) {
+    window.applicationCache.addEventListener("updateready", function () {
+      try { window.applicationCache.swapCache(); } catch (e) {}
+      location.reload();
+    });
+  }
+
+  loadConfig();
+  connectWs();
+})();
+</script>
+</body>
+</html>

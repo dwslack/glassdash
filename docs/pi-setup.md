@@ -232,6 +232,27 @@ Notes:
 - If you ever re-flash the Pi, redo section 6 (new certificate), then delete and re-add the Home Screen app.
 - Guided Access (Settings > Accessibility > Guided Access) keeps the iPad locked to the dash if you want that.
 
+## 7c. Old iPad (iPad 2, iOS 9): gauges-only screen
+
+The main dash needs WebGL 2 and a modern Safari, so an iPad stuck on iOS 9.3.5 (iPad 2, iPad mini 1, iPad 3) can't run it. It gets **/legacy.html** instead: speed, RPM, coolant, trans, oil temp and pressure, battery, fuel and range, engine load, intake air, the warnings, and the next turn while navigating. No map, no voice, no settings or trips pages. Old browsers that open the normal address are sent there automatically (`/?full=1` skips that).
+
+It's a plain page, not a PWA: iOS 9 has no service workers or web app manifest. What it does have, and what this page uses:
+- **Add to Home Screen** with the Apple meta tags: its own icon, opens full screen without Safari's bars.
+- The old **application cache**: the iPad keeps a copy of the page, so the icon opens a *Waiting for the truck* screen before the Pi is up, and the gauges appear by themselves once data flows.
+- Data over the same WebSocket as the main dash (at 4 updates a second, which the A5 chip can keep up with), falling back to polling if the socket won't connect.
+
+Setup, once (after a factory reset, finish the iOS setup and skip the Apple ID if you like; it isn't needed):
+
+1. **Certificate.** iPad and Pi on the same WiFi. Safari: open **https://glassdash.local:8000/glassdash-ca.crt**, tap Continue past the warning. iOS 9 goes straight to an **Install Profile** screen: Install, enter the passcode, Install, Done. That's it on iOS 9: there is no Certificate Trust Settings step (that switch only exists from iOS 10.3), a CA installed this way is trusted right away. It shows under Settings > General > **Profiles**.
+2. **WiFi.** The iPad 2 only does 2.4 GHz. The Pi hotspot is 2.4 GHz (channel 6, WPA2), so it works. Join **GlassDash** as in section 7.
+3. On the hotspot, Safari: open **https://glassdash.local:8000/legacy.html** (or **https://10.42.0.1:8000/legacy.html** if `.local` doesn't load, and stick with that address).
+4. Share > **Add to Home Screen** > Add. Open it from the Home Screen once while the Pi is up, so the offline copy gets saved.
+5. Settings > General > **Auto-Lock: Never**, and keep it on power. iOS 9 Safari can't keep the screen awake by itself. Use the side switch (or Control Center) to lock rotation in landscape. Guided Access (Settings > General > Accessibility) works on iOS 9 if you want it locked to the dash.
+
+Checks: TLS from the Pi is TLS 1.2 with ECDHE (P-256) and AES-GCM, which iOS 9 supports; the mkcert certificate is RSA with SHA-256, also fine. After a dash update the iPad notices the new page the next time it's opened with the Pi reachable and reloads itself once. If you re-flash the Pi, redo step 1 (delete the old profile first), then delete and re-add the Home Screen icon.
+
+What it doesn't do compared to the main dash: no map or search, no voice, no alert chime, warnings can't be tapped away (at most three show, the critical ones first), and no Settings. Change thresholds on the main dash; this page reads them from the Pi.
+
 ## 8. Truck install (later)
 
 Before plugging anything into the truck:

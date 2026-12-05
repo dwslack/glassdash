@@ -23,6 +23,7 @@ Runs entirely on a laptop, no hardware:
 
 - Home page: a launcher with a tile for each dash view (Drive, Tow, Economy, All gauges, Big map), Navigate, Truck, Trips, Diagnostics, Health, Fuel log, Service, Map a signal and Settings, each with a live hint. When dashd runs the simulator it also has **Test scenarios** that switch live, with no restart, on every screen: Normal drive, Towing up a pass, Overheating, Not charging, Low oil pressure, Parked (key off), Night drive, Trans running hot, Misfire on cylinder 3, Bank 2 running lean, Weak battery and Hard braking, plus a route picker. The sim starts with a few weeks of made-up normal drives in its own trip file, so health baselines exist and drift shows at once.
 
+- Old iPads (iPad 2, iOS 9) get a gauges-only page, `/legacy.html`, with no map: big speed, RPM, temperatures, oil, battery, fuel, warnings and the next turn. Adds to the Home Screen as a full-screen icon. See [docs/pi-setup.md](docs/pi-setup.md) section 7c.
 - Settings page: night mode (auto at dusk for the truck's GPS position, or on/off) with adjustable dimming, a beep for critical alerts, tank size, fuel calibration factor, and every alert threshold. Saved by dashd in `data/settings.json`, so the Pi screen and the iPad share them.
 
 ### Truck view (doors, locks, lights)
