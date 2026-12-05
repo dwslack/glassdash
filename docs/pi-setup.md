@@ -160,7 +160,7 @@ ssh -t pi@glassdash.local 'sudo glassdash-mode real'         # back to the truck
 ssh pi@glassdash.local glassdash-mode                        # which one is on
 ```
 
-Once the sim is running, the **Home** tab (https://glassdash.local:8000/#home) has Test scenarios that switch live with no restart: normal, towing, overheat, not charging, low oil pressure, parked (key off) and night, plus a route picker.
+Once the sim is running, the **Home** tab (https://glassdash.local:8000/#home) has Test scenarios that switch live with no restart: normal, towing, overheat, not charging, low oil pressure, parked (key off), night, trans running hot, misfire, bank 2 lean, weak battery and hard braking, plus a route picker.
 
 Sim drives go to `trips-sim.db`, so they never mix with real trips. **Switch back to `real` before the truck install**: the self-check's CAN and GPS lines only mean anything in real mode.
 

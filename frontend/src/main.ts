@@ -1,6 +1,7 @@
 import "./style.css";
 import { mountAlerts } from "./alerts";
 import { mountDiag } from "./diag";
+import { mountHealth } from "./health";
 import { mountHome } from "./home";
 import { mountLearn } from "./learn";
 import { mountMap } from "./map";
@@ -30,6 +31,7 @@ const updateMapP = loadSettings().then(() =>
   mountMap(document.getElementById("map")!, document.getElementById("map-note")!, document.getElementById("map-toggle") as HTMLButtonElement));
 const trips = mountTrips(document.getElementById("trips")!);
 const diag = mountDiag(document.getElementById("diag")!);
+const health = mountHealth(document.getElementById("health")!);
 const truckPage = document.getElementById("truck")!;
 truckPage.innerHTML = `<div class="truck-big"></div><div class="truck-side"></div>`;
 const updateTruckBig = mountTruck(truckPage.querySelector(".truck-big")!, false);
@@ -44,13 +46,14 @@ const home = mountHome(document.getElementById("home")!, toast);
 loadSettings();
 let lastGps = 0;
 
-// Views: #dash (default), #home (launcher + sim scenarios), #truck, #trips, #diag, #settings. The dash keeps updating while hidden so the map is current on return.
+// Views: #dash (default), #home (launcher + sim scenarios), #truck, #trips, #diag, #health, #settings. The dash keeps updating while hidden so the map is current on return.
 const views: Record<string, { el: HTMLElement; onShow?: () => void }> = {
   dash: { el: document.getElementById("app")! },
   home: { el: document.getElementById("home")!, onShow: home.show },
   trips: { el: document.getElementById("trips")!, onShow: trips.show },
   truck: { el: truckPage },
   diag: { el: document.getElementById("diag")!, onShow: diag.show },
+  health: { el: document.getElementById("health")!, onShow: health.show },
   settings: { el: document.getElementById("settings")!, onShow: loadSettings },
   learn: { el: document.getElementById("learn")!, onShow: learn.show },
 };

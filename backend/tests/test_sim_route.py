@@ -67,7 +67,7 @@ def test_vehicle_drives_route_parks_and_restarts():
     assert 85 <= top <= 90.01
     assert max(slow_zone) <= 30.5
     assert v.route_d == pytest.approx(v.route.length, abs=5)
-    for _ in range(int((PARK_S + 2) / 0.1)):
+    for _ in range(int((PARK_S + 4) / 0.1)):  # parked, then key-on and a crank (KEYON_S + CRANK_S)
         v.step(0.1)
     assert v.engine_on and v.route_d < 50  # keyed on again at the start
 

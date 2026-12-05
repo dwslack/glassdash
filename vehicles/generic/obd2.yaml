@@ -27,4 +27,7 @@ pids:
   # Fuel trims, bank 1. Long-term steadily above +10% points to a vacuum leak or weak MAF.
   stft_b1:  {mode: 0x01, pid: 0x06, ecu: 0x7E0, formula: (A-128)*100/128, unit: "%", hz: 1}
   ltft_b1:  {mode: 0x01, pid: 0x07, ecu: 0x7E0, formula: (A-128)*100/128, unit: "%", hz: 0.5}
+  # Bank 2 (V engines only; inline engines don't answer these).
+  stft_b2:  {mode: 0x01, pid: 0x08, ecu: 0x7E0, formula: (A-128)*100/128, unit: "%", hz: 1}
+  ltft_b2:  {mode: 0x01, pid: 0x09, ecu: 0x7E0, formula: (A-128)*100/128, unit: "%", hz: 0.5}
   timing:   {mode: 0x01, pid: 0x0E, ecu: 0x7E0, formula: A/2-64, unit: deg, hz: 1}

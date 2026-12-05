@@ -20,6 +20,10 @@ GEARS = [(0, 4.03), (20, 2.36), (40, 1.53), (60, 1.15), (80, 0.85), (95, 0.67)] 
 AXLE = 3.42
 TIRE_CIRC_M = 2.55
 TANK_L = 98.0  # 26 US gal, standard 2011 Silverado 1500 tank
+# Key-on to running: modules wake (KEYON_S) with the engine stopped, then the starter cranks (CRANK_S).
+KEYON_S = 1.5
+CRANK_S = 1.2
+CYLINDERS = 8
 
 
 @dataclass
@@ -35,7 +39,8 @@ class Vehicle:
     engine_on: bool = True
     oil_temp: float = 20.0
     ambient: float = 8.0  # a BC November day
-    # Fault scenario for testing alerts: "", "overheat", "lowvolt", "oilpressure", "towing" (hot trans, high load).
+    # Fault scenario for testing alerts: "", "overheat", "lowvolt", "oilpressure", "towing" (hot trans, high load),
+    # and for health trends / driving score: "transdrift", "misfire", "lean", "weakbattery", "aggressive".
     scenario: str = ""
     scenario_t0: float = 0.0  # sim time the fault started, so a live switch ramps up from now
     scenario_id: str = "normal"  # the Home page preset last loaded (see sim/scenarios.py)
@@ -50,6 +55,15 @@ class Vehicle:
     route_d: float = 0.0
     park_started: float | None = None
     loop: bool = True  # False for a navigated route: stay parked at the destination
+    # Engine start: key-on, then cranking, then running. Not at sim start (the drive begins warm and running).
+    start_t: float = -100.0
+    starting: bool = False  # modules awake, engine not running yet (key-on and cranking)
+    was_parked: bool = False
+    base_speed: float = 0.0  # speed before the "aggressive" scenario's hard stops are applied
+    hard_stop: float = 0.0   # km/h taken off base_speed by the current hard stop
+    # Mode 06 misfire counters per cylinder: this driving cycle, and the slow average over past cycles.
+    misfires: list = field(default_factory=lambda: [0.0] * CYLINDERS)
+    misfire_avg: list = field(default_factory=lambda: [0.0] * CYLINDERS)
     # Trouble codes per module, as the fake ECUs report them.
     dtcs: dict = field(default_factory=lambda: {
         "ECM": {"stored": ["P0171", "P0300", "P0420"], "pending": ["P0442"], "permanent": ["P0420"]},
@@ -69,6 +83,20 @@ class Vehicle:
         if off and not self.key_off:
             self.key_off_t = self.t
         self.key_off = off
+
+    def restart(self) -> None:
+        """Stall and restart: key-on, crank, run. Used by the weak-battery scenario to show a crank dip now."""
+        self.start_t = self.t
+        self._new_cycle()
+
+    def _new_cycle(self) -> None:
+        # A new OBD driving cycle: the per-cycle misfire counts fold into the average and restart at 0.
+        self.misfire_avg = [0.9 * a + 0.1 * c for a, c in zip(self.misfire_avg, self.misfires)]
+        self.misfires = [0.0] * CYLINDERS
+
+    @property
+    def cranking(self) -> bool:
+        return self.starting and self.t - self.start_t >= KEYON_S
 
     def clear_dtcs(self, module: str) -> None:
         """Mode 04: stored and pending go; permanent codes stay, like a real ECU."""
@@ -99,6 +127,18 @@ class Vehicle:
     @property
     def ltft(self) -> float:
         return 3.9 if self.engine_on else 0.0  # slightly lean, matches the P0171 the sim reports
+
+    @property
+    def stft_b2(self) -> float:
+        return 0.0 if not self.engine_on else 1.2 * math.sin(self.t * 1.1 + 1)
+
+    @property
+    def ltft_b2(self) -> float:
+        if not self.engine_on:
+            return 0.0
+        # "lean": a vacuum leak on bank 2 that the ECM keeps trimming out, creeping up over a few minutes
+        creep = min(12.0, (self.t - self.scenario_t0) / 12) if self.scenario == "lean" else 0.0
+        return 2.3 + creep
 
     @property
     def timing(self) -> float:
@@ -156,7 +196,7 @@ class Vehicle:
         self.park_started = None
         self.loop = loop
         if not keep_speed:
-            self.speed = 0.0
+            self.speed = self.base_speed = 0.0
 
     def _route_speed(self, dt: float) -> float:
         r = self.route
@@ -176,7 +216,7 @@ class Vehicle:
     @property
     def rpm(self) -> float:
         if not self.engine_on:
-            return 0.0
+            return 180.0 if self.cranking else 0.0
         if self.speed < 1:
             return 650.0
         ratio = [r for s, r in GEARS if self.speed >= s][-1]
@@ -197,14 +237,29 @@ class Vehicle:
     def step(self, dt: float) -> None:
         self.t += dt
         prev = self.speed
+        self.speed = self.base_speed
+        parked_before = self.parked()
         if self.key_off:
             self.speed = 0.0
         elif self.route_mode:
             self.speed = self._route_speed(dt)
-            self.route_d = min(self.route.length, self.route_d + self.speed / 3.6 * dt)
         else:
             self.speed = self.target_speed()
-        self.engine_on = not self.parked()
+        parked = self.parked()
+        if parked:
+            self.was_parked = True
+        elif self.was_parked or parked_before:  # key back on
+            self.was_parked = False
+            self.start_t = self.t  # key back on: wake, crank, run
+            self._new_cycle()
+        self.starting = not parked and self.t - self.start_t < KEYON_S + CRANK_S
+        if self.starting:
+            self.speed = 0.0
+        elif self.route_mode and not self.key_off:
+            self.route_d = min(self.route.length, self.route_d + self.speed / 3.6 * dt)
+        self.engine_on = not parked and not self.starting
+        self.base_speed = self.speed
+        self._hard_stops(dt)
         self.accel = (self.speed - prev) / dt if dt > 0 else 0.0
         self.distance_m += self.speed / 3.6 * dt
         self.fuel_l -= fuel_lph(self.maf) / 3600 * dt
@@ -215,12 +270,34 @@ class Vehicle:
             self.coolant += (coolant_target - self.coolant) * (1 - math.exp(-dt / 90))
             if self.scenario == "towing":  # a trailer up the Coquihalla: the trans heats in a couple of minutes
                 self.trans_temp += (122 - self.trans_temp) * (1 - math.exp(-dt / 50))
+            elif self.scenario == "transdrift":  # same load as usual, but running ~14 C hotter (worn fluid, cooler)
+                self.trans_temp += (96 - self.trans_temp) * (1 - math.exp(-dt / 120))
             else:
                 self.trans_temp += (82 - self.trans_temp) * (1 - math.exp(-dt / 240))
             self.oil_temp += (self.coolant + 8 - self.oil_temp) * (1 - math.exp(-dt / 300))
             self.voltage = (12.1 if self.scenario == "lowvolt" else 14.2) + 0.05 * math.sin(self.t / 3)
+            if self.scenario == "misfire":  # cylinder 3 misfiring now and then (plug, coil or injector)
+                self.misfires[2] += 0.5 * dt
+        elif self.starting:
+            weak = self.scenario == "weakbattery"
+            if self.cranking:  # the starter pulls the battery down; a tired one much further
+                self.voltage = (8.7 if weak else 10.1) + 0.15 * math.sin(self.t * 9)
+            else:
+                self.voltage = 12.15 if weak else 12.6
         else:
             self.coolant += (self.ambient - self.coolant) * (1 - math.exp(-dt / 1800))
             self.trans_temp += (self.ambient - self.trans_temp) * (1 - math.exp(-dt / 2400))
             self.oil_temp += (self.ambient - self.oil_temp) * (1 - math.exp(-dt / 2400))
-            self.voltage = 12.6
+            self.voltage = 12.15 if self.scenario == "weakbattery" else 12.6
+
+    def _hard_stops(self, dt: float) -> None:
+        """The aggressive-driving scenario: every 40 s a hard stop (about 0.4 g) then a hard pull away (about 0.3 g)."""
+        if self.scenario != "aggressive" or not self.engine_on:
+            self.hard_stop = 0.0
+            return
+        phase = (self.t - self.scenario_t0) % 40
+        if phase < 2.0 and (self.hard_stop > 0 or self.base_speed > 45):
+            self.hard_stop = min(self.base_speed, self.hard_stop + 15 * dt)
+        else:
+            self.hard_stop = max(0.0, self.hard_stop - 11 * dt)
+        self.speed = max(0.0, self.base_speed - self.hard_stop)

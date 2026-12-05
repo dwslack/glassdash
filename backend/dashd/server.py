@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
@@ -19,6 +20,8 @@ from .vehicles import Profile, ProfileError, list_profiles, load_profile
 from .settings import Settings, mask
 from .sim import scenarios
 from .sim.route import Route, list_tracks, track_path
+from .health import HealthRecorder
+from .score import ScoreLog
 from .trips import COUNTERS, TripLog
 
 PUSH_HZ = 20
@@ -37,6 +40,8 @@ def create_app(
     nav: NavService | None = None,
     profile: Profile | None = None,
     tap: Tap | None = None,
+    scores: ScoreLog | None = None,
+    health: HealthRecorder | None = None,
 ) -> FastAPI:
     app = FastAPI(title="dashd", lifespan=lifespan)
     settings = settings or Settings(None)
@@ -173,14 +178,32 @@ def create_app(
 
     @app.get("/api/trips")
     def list_trips(limit: int = 100):
-        return {"trips": need_trips().list(limit)}
+        out = need_trips().list(limit)
+        return {"trips": scores.for_trips(out) if scores else out}
 
     @app.get("/api/trips/{trip_id}")
     def get_trip(trip_id: int):
         t = need_trips().get(trip_id)
         if t is None:
             raise HTTPException(404, "no such trip")
-        return t
+        return scores.for_trips([t], with_events=True)[0] if scores else t
+
+    @app.get("/api/scores/summary")
+    def score_summary():
+        """Driving score for the last 7 days and the 7 before, for the Trips page."""
+        if scores is None:
+            raise HTTPException(503, "driving score not enabled")
+        now = time.time()
+        recent = scores.for_trips(need_trips().list(500))
+        week = 7 * 86400
+        return {"this_week": scores.summary(recent, now - week),
+                "last_week": scores.summary(recent, now - 2 * week, now - week)}
+
+    @app.get("/api/health")
+    def health_report():
+        if health is None:
+            raise HTTPException(503, "health trends not enabled")
+        return health.report()
 
     @app.delete("/api/trips/{trip_id}")
     def delete_trip(trip_id: int):

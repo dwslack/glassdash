@@ -16,6 +16,7 @@ const ICONS: Record<string, string> = {
   nav: `<path d="M12 3l7 18-7-4-7 4z"/>`,
   truck: `<path d="M2 15V9h11v6M13 11h5l3 3v1h-1"/><circle cx="6" cy="16" r="2"/><circle cx="17" cy="16" r="2"/>`,
   trips: `<path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/>`,
+  pulse: `<path d="M3 12h4l2-5 3 10 2-5h7"/><path d="M12 21s-8-5-8-11a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11z" opacity=".35"/>`,
   wrench: `<path d="M14 6a4 4 0 0 0 5 5l-8 8a2 2 0 0 1-3-3l8-8a4 4 0 0 0-2-2z"/>`,
   signal: `<path d="M3 12h3l2-6 4 12 2-6h7"/>`,
   cog: `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>`,
@@ -43,6 +44,8 @@ export function mountHome(root: HTMLElement, toast: (text: string) => void) {
       hint: (s) => { const c = s.trip?.current; return c ? `This trip ${c.distance_km.toFixed(1)} km` : s.trip?.range_km ? `Range ${s.trip.range_km.toFixed(0)} km` : ""; } },
     { id: "diag", name: "Diagnostics", icon: "wrench", open: page("#diag"),
       hint: (s) => (s.mil ? (s.mil.mil ? `Check engine, ${s.mil.count} code${s.mil.count === 1 ? "" : "s"}` : "No codes") : "") },
+    { id: "health", name: "Health", icon: "pulse", open: page("#health"),
+      hint: (s) => { const n = s.health?.drifting?.length ?? 0; return s.health ? (n ? `${n} drifting` : "Nothing drifting") : ""; } },
     { id: "learn", name: "Map a signal", icon: "signal", open: page("#learn") },
     { id: "settings", name: "Settings", icon: "cog", open: page("#settings") },
   ];

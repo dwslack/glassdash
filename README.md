@@ -17,9 +17,11 @@ Runs entirely on a laptop, no hardware:
 - Trips: every drive (engine on to engine off) is logged with distance, time, fuel used, L/100 km and its route, and there are resettable Trip A / Trip B counters. The dash shows instant and per-drive economy and range to empty. Every third loop the sim parks with the engine off for 40 s, so drives start and end.
 
 - Diagnostics page: check-engine status, stored / pending / permanent trouble codes from the ECM and TCM with short descriptions, a Clear button, and every live signal with value, age, missed polls and a 60 s trend. The sim reports P0171, P0300, P0420 (stored), P0442 (pending) and P0420 (permanent).
+- Health page: per-drive trends compared with this truck's own baseline, with an early warning when something drifts. Trans temp above outside air at cruise, per engine-load band (so towing isn't compared with an empty commute); coolant at cruise; total fuel trim per bank; misfires per cylinder (Mode 06); charging voltage; and for each engine start the battery voltage before cranking and the lowest it dips while cranking (polled about 10 times a second from key-on, plus the Pi's own under-voltage flag). See [How health trends work](#how-health-trends-work).
+- Driving score: each finished drive gets a 0-100 score from hard stops, hard starts (from OBD speed) and idling, shown on the Trips page with the week's score and where each hard stop happened on the drive's map. Shown after a drive, never during it.
 - Alerts: banners for overheating coolant or trans, not charging / high voltage, low oil pressure, hot oil, and the check-engine light. Warnings can be tapped away for 10 minutes; critical ones stay. Test them in the sim from the Home page's Test scenarios, or start in one with `just sim --scenario lowvolt` (or `overheat`, `oilpressure`).
 
-- Home page: a launcher with a tile for each dash view (Drive, Tow, Economy, All gauges, Big map), Navigate, Truck, Trips, Diagnostics, Map a signal and Settings, each with a live hint. When dashd runs the simulator it also has **Test scenarios** that switch live, with no restart, on every screen: Normal drive, Towing up a pass, Overheating, Not charging, Low oil pressure, Parked (key off), Night drive, plus a route picker.
+- Home page: a launcher with a tile for each dash view (Drive, Tow, Economy, All gauges, Big map), Navigate, Truck, Trips, Diagnostics, Map a signal and Settings, each with a live hint. When dashd runs the simulator it also has **Test scenarios** that switch live, with no restart, on every screen: Normal drive, Towing up a pass, Overheating, Not charging, Low oil pressure, Parked (key off), Night drive, Trans running hot, Misfire on cylinder 3, Bank 2 running lean, Weak battery and Hard braking, plus a route picker. The sim starts with a few weeks of made-up normal drives in its own trip file, so health baselines exist and drift shows at once.
 
 - Settings page: night mode (auto at dusk for the truck's GPS position, or on/off) with adjustable dimming, a beep for critical alerts, tank size, fuel calibration factor, and every alert threshold. Saved by dashd in `data/settings.json`, so the Pi screen and the iPad share them.
 
@@ -62,6 +64,15 @@ These signals aren't on the OBD diagnostic bus. They're on GM's **single-wire CA
 - Everything is checkpointed to SQLite every 15 s, so a power cut at key-off loses at most 15 s. Real drives go to `data/trips.db`, sim drives to `data/trips-sim.db` (`--data` to move them).
 - To calibrate fuel: after a fill-up, divide litres pumped by litres the dash logged since the last fill, and enter that as Fuel calibration in Settings.
 - Range = fuel level x tank (98 L, set in Settings) / economy, using this drive once it has 5 km, else Trip A, else 14 L/100 km.
+
+### How health trends work
+
+- Each drive gets a few numbers, taken only when they compare well between drives: engine warm (coolant 80°C+), and for coolant and trans, at 40 km/h or more once the transmission is warm (70°C, or 5 minutes into the drive). Trans temp is stored as degrees above outside air, separately for light, medium and heavy engine load.
+- Each is compared with the median of the truck's previous drives (up to 20, leaving out the newest 2 once there are enough, so a slow creep doesn't hide in its own baseline). The band is the larger of a minimum change (6°C for trans, 4°C coolant, 4% trims, 0.5 V cranking) and 3 x the usual spread. Baselines need 5 drives.
+- **Watch**: the last drive was outside the band on the bad side, or past a fixed limit (trims beyond ±10%, under 12.2 V before a start, under 9.6 V cranking). **Drifting**: the last two drives were, or this drive has been over its last five minutes (with at least a minute of data). Drifting items, and anything past a fixed limit, show as a warning banner; tapping it hides it for 12 hours.
+- Misfire counts come from Mode 06 (OBDMIDs A2-A9, standard SAE J1979), read once a minute. Not yet checked on the truck: if the ECM doesn't answer, the Health page says so. GM also has Mode 22 misfire counters; those could be added once one is confirmed.
+- Trans temp uses the unverified GM PID 22 1940, so its trend is marked "?" until it's checked against a scan tool.
+- Numbers live in the same SQLite file as the trips (`trip_health`, `crank_log`, `trip_score` tables). Deleting a drive drops it from the trends.
 
 ## On the Pi
 
@@ -166,6 +177,7 @@ lines to add. See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a vehicle and ma
 ```
 backend/dashd/      pids.py (PID table + decoding), obd.py (poller), bus.py (latest values),
                     trips.py (drive log + Trip A/B), fuel.py (MAF to fuel flow),
+                    health.py (trends, baselines, cranking dips, Mode 06), score.py (driving score),
                     dtc.py + diag.py (trouble codes), isotp.py (multi-frame replies),
                     body.py (single-wire CAN body signals), gpsd.py (real GPS on the Pi),
                     server.py (HTTP + WebSocket), sim/ (vehicle model, fake ECUs, fake GPS)
@@ -180,4 +192,4 @@ Adding a signal = add it to the vehicle profile (`vehicles/…yaml`). Gauges are
 
 ## Safety
 
-`dashd` sends diagnostic *read* requests (Modes 01, 03, 07, 0A, 22), plus one write: **Clear codes** (Mode 04) when you press it. Clearing erases stored codes and freeze frames and resets the readiness monitors; the API refuses unless OBD speed reads 0, and the UI asks first. Codes are read over ISO-TP so replies longer than one CAN frame work. A PID counts as unverified until its profile entry has `verified: {by, date}` from someone who checked it on a real vehicle. GM Mode 22 PIDs (trans temp 0x1940, oil temp 0x1154, oil pressure 0x115C) come from forum lists, not GM documentation; the oil pressure formula in particular is a guess, so don't trust its alert until it matches the cluster gauge.
+`dashd` sends diagnostic *read* requests (Modes 01, 03, 06, 07, 0A, 22), plus one write: **Clear codes** (Mode 04) when you press it. Clearing erases stored codes and freeze frames and resets the readiness monitors; the API refuses unless OBD speed reads 0, and the UI asks first. Codes are read over ISO-TP so replies longer than one CAN frame work. A PID counts as unverified until its profile entry has `verified: {by, date}` from someone who checked it on a real vehicle. GM Mode 22 PIDs (trans temp 0x1940, oil temp 0x1154, oil pressure 0x115C) come from forum lists, not GM documentation; the oil pressure formula in particular is a guess, so don't trust its alert until it matches the cluster gauge.

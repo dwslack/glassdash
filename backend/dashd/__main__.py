@@ -17,6 +17,7 @@ import uvicorn
 from .body import BodyDecoder, BodyListener
 from .bus import SignalBus
 from .diag import Diagnostics
+from .health import HealthLog, HealthRecorder, seed_sim_history
 from . import gpsd
 from .nav.favorites import Favorites
 from .nav.service import NavService
@@ -30,6 +31,7 @@ from .sim.ecu import EcuSim
 from .sim.gps import DEFAULT_TRACK, GpsSim
 from .sim.route import Route, list_tracks, track_path
 from .sim.vehicle import Vehicle
+from .score import ScoreLog, ScoreRecorder
 from .settings import Settings
 from .trips import TripLog, TripRecorder
 
@@ -45,6 +47,11 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
     # Sim drives go in their own file so they never mix with real ones.
     trip_log = TripLog(data_dir / ("trips-sim.db" if source == "sim" else "trips.db"))
     settings = Settings(data_dir / "settings.json")
+    # Driving score and health trends live in the same file as the trips they belong to.
+    scores = ScoreLog(trip_log.db)
+    health = HealthRecorder(sig, HealthLog(trip_log.db))
+    if source == "sim" and seed_sim_history(trip_log.db):
+        log.info("sim: added a few weeks of normal past drives so health baselines exist")
     # --vehicle wins for this run; otherwise the one picked in Settings.
     try:
         profile = load_profile(vehicle or settings["vehicle"])
@@ -135,6 +142,9 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         tasks.append(asyncio.create_task(poller.run(stop)))
         tasks.append(asyncio.create_task(app.state.diag.watch_mil(stop)))
         tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings).run(stop)))
+        tasks.append(asyncio.create_task(ScoreRecorder(sig, scores).run(stop)))
+        health.request = poller.request  # fast voltage polls while cranking, Mode 06 misfire counts
+        tasks.append(asyncio.create_task(health.run(stop)))
         try:
             yield
         finally:
@@ -148,7 +158,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
             app.state.diag = None
 
     app = create_app(sig, lifespan=lifespan, frontend_dist=ROOT / "frontend" / "dist", track=track, trips=trip_log, pids=pids,
-                     settings=settings, map_dir=data_dir, profile=profile, tap=tap)
+                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, scores=scores, health=health)
     return app
 
 

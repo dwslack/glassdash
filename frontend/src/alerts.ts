@@ -55,11 +55,15 @@ export function evaluate(s: Snapshot): Alert[] {
     if (Date.now() - blinkerSince[k]! > 30_000) add("blinker", "warn", `${k === "L" ? "Left" : "Right"} turn signal still on`);
   } else { blinkerSince.L = blinkerSince.R = undefined; }
 
+  // Health trends: something drifting from this truck's own baseline (computed on dashd).
+  for (const h of s.health?.drifting ?? []) add(h.id, "warn", h.text);
+
   if (s.mil?.mil) add("mil", "warn", `Check engine light is on (${s.mil.count} code${s.mil.count === 1 ? "" : "s"}). See Diagnostics.`);
   return out;
 }
 
-// Banners above the footer on every page. Tapping hides a warning for 10 minutes; "bad" alerts can't be hidden.
+// Banners above the footer on every page. Tapping hides a warning for 10 minutes (health warnings for 12 hours);
+// "bad" alerts can't be hidden.
 export function mountAlerts(root: HTMLElement): (s: Snapshot) => void {
   const snoozed = new Map<string, number>();
   let last = "";
@@ -79,7 +83,9 @@ export function mountAlerts(root: HTMLElement): (s: Snapshot) => void {
       const el = document.createElement("div");
       el.className = `alert ${a.level}`;
       el.textContent = a.text;
-      if (a.level === "warn") el.onclick = () => { snoozed.set(a.id, Date.now() + 10 * 60_000); last = ""; el.remove(); };
+      // Health warnings are slow trends: once seen, they stay hidden for the rest of the day.
+      const snooze = a.id.startsWith("health_") ? 12 * 3600_000 : 10 * 60_000;
+      if (a.level === "warn") el.onclick = () => { snoozed.set(a.id, Date.now() + snooze); last = ""; el.remove(); };
       root.appendChild(el);
     }
   };

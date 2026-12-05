@@ -2,15 +2,19 @@ import maplibregl from "maplibre-gl";
 import { buildBasemap, showBasemap } from "./basemap";
 import { dur, num, when } from "./fmt";
 import { settings } from "./settings";
-import type { Snapshot, TripRecord, TripTotals } from "./types";
+import type { ScoreSummary, Snapshot, TripRecord, TripScore, TripTotals } from "./types";
 
-// Trips page: Trip A/B counters, a log of drives, and the selected drive's route.
+const grade = (score: number) => (score >= 85 ? "good" : score >= 65 ? "fair" : "poor");
+
+// Trips page: Trip A/B counters, the week's driving score, a log of drives, and the selected drive's route.
+// A drive's score shows once it has ended, never during it.
 export function mountTrips(root: HTMLElement): { show: () => void; update: (s: Snapshot) => void } {
   root.innerHTML = `
     <div class="trips-side">
       <div class="counters"></div>
+      <div class="week"></div>
       <table class="trip-list">
-        <thead><tr><th>Drive</th><th>km</th><th>time</th><th>L/100</th><th>L</th></tr></thead>
+        <thead><tr><th>Drive</th><th>km</th><th>time</th><th>L/100</th><th>L</th><th>score</th></tr></thead>
         <tbody></tbody>
       </table>
       <p class="empty" hidden>No drives yet. One is logged each time the engine runs and the truck moves.</p>
@@ -23,6 +27,7 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
   const tbody = root.querySelector("tbody")!;
   const empty = root.querySelector<HTMLElement>(".empty")!;
   const facts = root.querySelector<HTMLElement>(".trip-facts")!;
+  const week = root.querySelector<HTMLElement>(".week")!;
   const mapEl = root.querySelector<HTMLElement>(".trip-map")!;
   let map: maplibregl.Map | null = null;
   let selected: number | null = null;
@@ -53,12 +58,26 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
       const tr = document.createElement("tr");
       tr.className = (t.end_ts === null ? "live " : "") + (t.id === selected ? "sel" : "");
       tr.innerHTML = `<td>${when(t.start_ts)}${t.end_ts === null ? " <i>now</i>" : ""}</td><td>${num(t.distance_km)}</td>` +
-        `<td>${dur(t.moving_s + t.idle_s)}</td><td>${num(t.l_per_100km)}</td><td>${num(t.fuel_l)}</td>`;
+        `<td>${dur(t.moving_s + t.idle_s)}</td><td>${num(t.l_per_100km)}</td><td>${num(t.fuel_l)}</td>` +
+        `<td>${t.score ? `<span class="score ${grade(t.score.score)}">${t.score.score}</span>` : ""}</td>`;
       tr.onclick = () => select(t.id);
       tbody.appendChild(tr);
     }
+    loadWeek();
     if (selected === null && trips.length) select(trips[0].id);
     else if (selected !== null && trips.find((t) => t.id === selected)?.end_ts === null) showDetail(selected);
+  }
+
+  async function loadWeek() {
+    let s: { this_week: ScoreSummary; last_week: ScoreSummary };
+    try { s = await (await fetch("/api/scores/summary")).json(); } catch { week.innerHTML = ""; return; }
+    const w = s.this_week, p = s.last_week;
+    if (!w?.drives) { week.innerHTML = ""; return; }
+    const trend = p?.score != null && w.score != null && w.score !== p.score ? ` <small>${w.score > p.score ? "up" : "down"} from ${p.score} the week before</small>` : "";
+    week.innerHTML = `<div class="head"><b>Driving score, last 7 days</b><span class="score big ${grade(w.score!)}">${w.score}</span></div>` +
+      `<div class="facts"><span><b>${w.drives}</b> drives</span><span><b>${num(w.distance_km, 0)}</b> km</span>` +
+      `<span><b>${w.harsh_brakes}</b> hard stops</span><span><b>${w.harsh_accels}</b> hard starts</span>` +
+      `<span>idle <b>${dur(w.idle_s)}</b></span></div>${trend}`;
   }
 
   function select(id: number) {
@@ -71,20 +90,35 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
     const t: TripRecord = await (await fetch(`/api/trips/${id}`)).json();
     facts.innerHTML = `<h3>${when(t.start_ts)}</h3><div class="facts">${totals(t)}` +
       `<span>avg <b>${num(t.avg_speed, 0)}</b> km/h</span><span>max <b>${num(t.max_speed, 0)}</b> km/h</span>` +
-      `<span>idle <b>${dur(t.idle_s)}</b></span></div>` +
+      `<span>idle <b>${dur(t.idle_s)}</b></span></div>` + scoreFacts(t) +
       `<button class="del">Delete drive</button>`;
     facts.querySelector<HTMLButtonElement>(".del")!.onclick = async () => {
       if (!confirm("Delete this drive from the log?")) return;
       await fetch(`/api/trips/${id}`, { method: "DELETE" });
       selected = null; load();
     };
-    drawRoute(t.track ?? []);
+    drawRoute(t.track ?? [], t.score?.events ?? []);
+  }
+
+  function scoreFacts(t: TripRecord): string {
+    if (t.end_ts === null) return `<p class="note">Driving score shows when this drive ends.</p>`;
+    const s: TripScore | null | undefined = t.score;
+    if (!s) return "";
+    const lost = Object.entries(s.lost).filter(([, v]) => v > 0).map(([k, v]) => `${k} −${num(v, 0)}`).join(", ");
+    return `<div class="score-card"><span class="score big ${grade(s.score)}">${s.score}</span><div class="facts">` +
+      `<span><b>${s.harsh_brakes}</b> hard stop${s.harsh_brakes === 1 ? "" : "s"}</span>` +
+      `<span><b>${s.harsh_accels}</b> hard start${s.harsh_accels === 1 ? "" : "s"}</span>` +
+      `<span>idling <b>${s.idle_pct}%</b>${s.long_idles ? ` (${s.long_idles} over 5 min)` : ""}</span>` +
+      `${lost ? `<span class="lost">${lost}</span>` : "<span>nothing to improve</span>"}</div></div>`;
   }
 
   let creating = false;
-  async function drawRoute(track: [number, number][]) {
+  async function drawRoute(track: [number, number][], events: NonNullable<TripScore["events"]>) {
     const coords = track.map(([lat, lon]) => [lon, lat]);
     const data = { type: "Feature" as const, properties: {}, geometry: { type: "LineString" as const, coordinates: coords } };
+    // Where the hard stops (red) and hard starts (amber) happened.
+    const marks = { type: "FeatureCollection" as const, features: events.filter((e) => e.lat !== null && e.lon !== null).map((e) => (
+      { type: "Feature" as const, properties: { kind: e.kind }, geometry: { type: "Point" as const, coordinates: [e.lon!, e.lat!] } })) };
     const fit = () => {
       if (coords.length < 2) return;
       const b = coords.reduce((bb, c) => bb.extend(c as [number, number]), new maplibregl.LngLatBounds(coords[0] as [number, number], coords[0] as [number, number]));
@@ -99,10 +133,15 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
         showBasemap(map!, bm, "street");
         map!.addSource("trip", { type: "geojson", data });
         map!.addLayer({ id: "trip", type: "line", source: "trip", paint: { "line-color": "#3fb6ff", "line-width": 5 } });
+        map!.addSource("events", { type: "geojson", data: marks });
+        map!.addLayer({ id: "events", type: "circle", source: "events", paint: {
+          "circle-radius": 7, "circle-stroke-width": 2, "circle-stroke-color": "#05070a",
+          "circle-color": ["match", ["get", "kind"], "brake", "#ff4d4d", "#ffb020"] } });
         fit();
       });
     } else {
       (map.getSource("trip") as maplibregl.GeoJSONSource | undefined)?.setData(data);
+      (map.getSource("events") as maplibregl.GeoJSONSource | undefined)?.setData(marks);
       map.resize();
       fit();
     }
