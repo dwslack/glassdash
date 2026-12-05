@@ -168,6 +168,10 @@ def test_service_and_api():
     snap = client.get("/api/snapshot").json()
     assert snap["nav"]["dest"]["name"] == "Test destination" and snap["nav"]["route_id"] == 1
     assert len(client.get("/api/nav/route").json()["points"]) == len(route().points)
+    steps = client.get("/api/nav/steps").json()["steps"]
+    assert len(steps) == len(route().steps) and steps[0]["type"] == "depart" and steps[-1]["type"] == "arrive"
+    assert [s["at_m"] for s in steps] == sorted(s["at_m"] for s in steps)
+    assert snap["nav"]["step"] == 0
 
     # Leave the route: the service asks for a reroute and the sim follows the new one.
     on = fix_at(route(), 800)

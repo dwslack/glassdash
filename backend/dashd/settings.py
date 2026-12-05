@@ -36,6 +36,8 @@ DEFAULTS: dict = {
     "dashcam_brake_g": 0.45,  # save the clip when the truck slows harder than this (g)
     "dashcam_flip": False,    # camera mounted upside down (rotate 180°)
     "dashcam_source": "pi",   # pi (camera port) | usb (a UVC webcam)
+    "map_view": "north",      # map orientation when not navigating: north (north up) | heading (direction of travel up) | 3d (heading up, tilted)
+    "map_view_nav": "3d",     # the same while navigating
 }
 LIMITS = {
     "tank_l": (20, 250), "fuel_cal": (0.5, 1.5), "night_brightness": (0.2, 1.0),
@@ -44,7 +46,9 @@ LIMITS = {
     "oil_pressure_min": (0, 300), "oil_temp_warn": (90, 160),
     "dashcam_cap_gb": (2, 400), "dashcam_brake_g": (0.2, 1.0),
 }
+MAP_VIEWS = ("north", "heading", "3d")
 CHOICES = {"night": ("auto", "on", "off"), "basemap": ("street", "satellite"),
+           "map_view": MAP_VIEWS, "map_view_nav": MAP_VIEWS,
            "assistant_model": ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"),
            "dashcam_quality": ("1080p", "720p"), "dashcam_source": ("pi", "usb")}
 SECRETS = ("anthropic_key", "checkin_ntfy_token")
