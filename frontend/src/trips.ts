@@ -3,6 +3,11 @@ import { buildBasemap, showBasemap } from "./basemap";
 import { dur, num, when } from "./fmt";
 import { settings } from "./settings";
 import type { ScoreSummary, Snapshot, TripRecord, TripScore, TripTotals } from "./types";
+import { api } from "./upkeep";
+
+interface TripTag { business: boolean; purpose: string; start_label: string | null; end_label: string | null; purposes?: string[]; }
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 const grade = (score: number) => (score >= 85 ? "good" : score >= 65 ? "fair" : "poor");
 
@@ -13,6 +18,16 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
     <div class="trips-side">
       <div class="counters"></div>
       <div class="week"></div>
+      <details class="export">
+        <summary>Export logbook (CSV, PDF)</summary>
+        <div class="export-body">
+          <label>From <input type="date" name="from"></label>
+          <label>To <input type="date" name="to"></label>
+          <label class="check"><input type="checkbox" name="biz"> Business trips only</label>
+          <div class="row"><a class="btn" data-f="pdf" target="_blank">PDF</a><a class="btn" data-f="csv">CSV</a></div>
+          <p class="up-help">Laid out for a CRA vehicle logbook: date, from, to, purpose, km and odometer, with business share for the period. Tag drives below as business and add the purpose.</p>
+        </div>
+      </details>
       <table class="trip-list">
         <thead><tr><th>Drive</th><th>km</th><th>time</th><th>L/100</th><th>L</th><th>score</th></tr></thead>
         <tbody></tbody>
@@ -45,6 +60,22 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
   };
   const cards: Record<string, HTMLElement> = { A: counterCard("A"), B: counterCard("B") };
 
+  // Logbook export: links straight to dashd, so the iPad's own viewer opens the PDF (share or print from there).
+  const exp = root.querySelector<HTMLElement>(".export")!;
+  const ex = (n: string) => exp.querySelector<HTMLInputElement>(`[name=${n}]`)!;
+  const now = new Date();
+  ex("from").value = ymd(new Date(now.getFullYear(), 0, 1));
+  ex("to").value = ymd(now);
+  const links = () => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    exp.querySelectorAll<HTMLAnchorElement>("a[data-f]").forEach((a) => {
+      const q = new URLSearchParams({ start: ex("from").value, end: ex("to").value, tz, format: a.dataset.f!, business: String(ex("biz").checked) });
+      a.href = `/api/logbook?${q}`;
+    });
+  };
+  exp.oninput = links;
+  links();
+
   const totals = (t: TripTotals) =>
     `<span><b>${num(t.distance_km)}</b> km</span><span><b>${num(t.l_per_100km)}</b> L/100km</span>` +
     `<span><b>${num(t.fuel_l)}</b> L</span><span><b>${dur(t.moving_s + t.idle_s)}</b></span>`;
@@ -65,7 +96,7 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
     }
     loadWeek();
     if (selected === null && trips.length) select(trips[0].id);
-    else if (selected !== null && trips.find((t) => t.id === selected)?.end_ts === null) showDetail(selected);
+    else if (selected !== null && trips.find((t) => t.id === selected)?.end_ts === null && !facts.contains(document.activeElement)) showDetail(selected);
   }
 
   async function loadWeek() {
@@ -91,7 +122,9 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
     facts.innerHTML = `<h3>${when(t.start_ts)}</h3><div class="facts">${totals(t)}` +
       `<span>avg <b>${num(t.avg_speed, 0)}</b> km/h</span><span>max <b>${num(t.max_speed, 0)}</b> km/h</span>` +
       `<span>idle <b>${dur(t.idle_s)}</b></span></div>` + scoreFacts(t) +
+      `<div class="trip-tag"></div>` +
       `<button class="del">Delete drive</button>`;
+    showTag(id, facts.querySelector<HTMLElement>(".trip-tag")!);
     facts.querySelector<HTMLButtonElement>(".del")!.onclick = async () => {
       if (!confirm("Delete this drive from the log?")) return;
       await fetch(`/api/trips/${id}`, { method: "DELETE" });
@@ -110,6 +143,27 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
       `<span><b>${s.harsh_accels}</b> hard start${s.harsh_accels === 1 ? "" : "s"}</span>` +
       `<span>idling <b>${s.idle_pct}%</b>${s.long_idles ? ` (${s.long_idles} over 5 min)` : ""}</span>` +
       `${lost ? `<span class="lost">${lost}</span>` : "<span>nothing to improve</span>"}</div></div>`;
+  }
+
+  // Business / personal, purpose, and the from/to names that go in the logbook.
+  async function showTag(id: number, el: HTMLElement) {
+    let tag: TripTag;
+    try { tag = await api<TripTag>("GET", `/api/trips/${id}/tag`); } catch { return; }
+    el.innerHTML = `<div class="seg"><button data-b="0">Personal</button><button data-b="1">Business</button></div>
+      <label>Purpose<input name="purpose" list="purposes-${id}" maxlength="120" value="${esc(tag.purpose)}" placeholder="e.g. client site visit"></label>
+      <datalist id="purposes-${id}">${(tag.purposes ?? []).map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
+      <label>From<input name="start_label" maxlength="120" value="${esc(tag.start_label ?? "")}" placeholder="named on export"></label>
+      <label>To<input name="end_label" maxlength="120" value="${esc(tag.end_label ?? "")}" placeholder="named on export"></label>`;
+    const seg = () => el.querySelectorAll<HTMLButtonElement>(".seg button").forEach((b) => b.classList.toggle("on", (b.dataset.b === "1") === tag.business));
+    seg();
+    const save = async (change: Partial<TripTag>) => {
+      try { tag = { ...tag, ...(await api<TripTag>("PUT", `/api/trips/${id}/tag`, change)) }; seg(); } catch { /* keep what's shown */ }
+    };
+    el.querySelector<HTMLElement>(".seg")!.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+      if (b) save({ business: b.dataset.b === "1" });
+    };
+    el.querySelectorAll<HTMLInputElement>("input").forEach((inp) => { inp.onchange = () => save({ [inp.name]: inp.value }); });
   }
 
   let creating = false;

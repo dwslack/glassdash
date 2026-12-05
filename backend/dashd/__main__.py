@@ -34,6 +34,7 @@ from .sim.vehicle import Vehicle
 from .score import ScoreLog, ScoreRecorder
 from .settings import Settings
 from .trips import TripLog, TripRecorder
+from .upkeep import Upkeep
 
 log = logging.getLogger("dashd")
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,6 +65,11 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
     pids, body_frames = profile.pids, profile.frames
     decoder = BodyDecoder(body_frames)
     tap = Tap()
+    favorites = Favorites(data_dir / "favorites.json")
+    # Fill-ups, odometer, maintenance, logbook. The sim works out fuel calibration but never
+    # writes it to Settings, which it shares with the real truck.
+    upkeep = Upkeep(sig, trip_log.db, settings, apply_cal=source != "sim",
+                    places_db=(nav_dir if nav_dir is not None else data_dir / "nav") / "places.db", favorites=favorites)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -127,7 +133,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
                                   keep_speed=True, loop=False)
 
         app.state.nav = NavService(sig, nav_dir if nav_dir is not None else data_dir / "nav", on_route=follow,
-                                   favorites=Favorites(data_dir / "favorites.json"))
+                                   favorites=favorites)
         for what, why in app.state.nav.problems.items():
             log.warning("navigation: %s unavailable: %s", what, why)
         tasks.append(asyncio.create_task(app.state.nav.run(stop)))
@@ -145,6 +151,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         tasks.append(asyncio.create_task(ScoreRecorder(sig, scores).run(stop)))
         health.request = poller.request  # fast voltage polls while cranking, Mode 06 misfire counts
         tasks.append(asyncio.create_task(health.run(stop)))
+        tasks.append(asyncio.create_task(upkeep.meter.run(stop)))
         try:
             yield
         finally:
@@ -158,7 +165,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
             app.state.diag = None
 
     app = create_app(sig, lifespan=lifespan, frontend_dist=ROOT / "frontend" / "dist", track=track, trips=trip_log, pids=pids,
-                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, scores=scores, health=health)
+                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, scores=scores, health=health, upkeep=upkeep)
     return app
 
 

@@ -23,6 +23,7 @@ from .sim.route import Route, list_tracks, track_path
 from .health import HealthRecorder
 from .score import ScoreLog
 from .trips import COUNTERS, TripLog
+from .upkeep import Upkeep, router as upkeep_router
 
 PUSH_HZ = 20
 
@@ -42,11 +43,18 @@ def create_app(
     tap: Tap | None = None,
     scores: ScoreLog | None = None,
     health: HealthRecorder | None = None,
+    upkeep: Upkeep | None = None,
 ) -> FastAPI:
     app = FastAPI(title="dashd", lifespan=lifespan)
     settings = settings or Settings(None)
     app.state.profile = profile
     tap = tap or Tap()
+    if upkeep is None and trips is not None:
+        upkeep = Upkeep(sig, trips.db, settings, apply_cal=False)  # tests: no meter task runs
+    app.state.upkeep = upkeep
+    # Fill-ups, maintenance, trip tags and logbook export (upkeep.py)
+    app.include_router(upkeep_router(lambda: app.state.upkeep,
+                                     lambda: app.state.profile.name if app.state.profile else ""))
 
     @app.get("/api/settings")
     def get_settings():
@@ -346,6 +354,12 @@ def create_app(
     def nav_route():
         n = need_nav()
         return {"route_id": n.route_id if n.nav else None, "points": n.route_points()}
+
+    @app.get("/api/nav/steps")
+    def nav_steps():
+        """The turn-by-turn list for the current route (the dash marks progress with nav.step / nav.done_m)."""
+        n = need_nav()
+        return {"route_id": n.route_id if n.nav else None, "steps": n.route_steps()}
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):

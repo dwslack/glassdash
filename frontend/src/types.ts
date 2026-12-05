@@ -38,6 +38,7 @@ export interface NavState {
   status: "navigating" | "offroute" | "arrived";
   dest: { lat: number; lon: number; name?: string };
   road: string;
+  step: number; done_m: number;
   next: { type: string; modifier: string; exit: number | null; exit_number: string; text: string; sub: string; instruction: string; distance_m: number };
   then: { type: string; modifier: string; exit: number | null } | null;
   lanes: { indications: string[]; valid: boolean }[] | null;
