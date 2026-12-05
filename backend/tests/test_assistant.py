@@ -82,7 +82,8 @@ def test_claude_loop_with_tools():
     client = NS(beta=NS(messages=fake))
     sig, nav, a = setup(client=client)
     out = run(a.handle("give me a quick health check"))
-    assert out == {"actions": ["show_truck"], "reply": "Coolant is 92 degrees, all normal.", "source": "claude"}
+    assert out == {"actions": ["show_truck"], "reply": "Coolant is 92 degrees, all normal.", "source": "claude",
+                   "listen": False}
     first, second = fake.calls
     assert first["model"] == "claude-haiku-5-5" and first["fallbacks"] == "default"
     assert first["output_config"] == {"effort": "low"} and first["tools"] == TOOLS
@@ -165,3 +166,52 @@ def test_choice_endpoint():
     c.app.state.assistant = a
     out = c.post("/api/assistant", json={"text": "navigate to best buy"}).json()
     assert len(out["choices"]) == 4
+
+
+def test_answers_to_which_one():
+    sig, nav, a = chain_setup()
+    for said, city in [("Go to the second one please.", None), ("number 3", None), ("Option two.", None),
+                       ("The one in Langley.", "Langley"), ("Langley please", "Langley"), ("The closest one", None),
+                       ("2", None), ("To.", None), ("Second.", None), ("I'll take the 4th one", None)]:
+        out = run(a.handle("navigate to best buy"))
+        assert out["listen"] is True and len(out["choices"]) == 4
+        cities = [c["city"] for c in out["choices"]]
+        reply = run(a.handle(said))["reply"]
+        assert reply.startswith("Navigating to Best Buy"), (said, reply)
+        if city:
+            assert city in reply
+        nav.stop()
+
+
+class FakeClaude:
+    """Records what Claude was sent, and answers with fixed text."""
+    def __init__(self):
+        self.sent = []
+        self.beta = NS(messages=NS(create=self.create))
+
+    async def create(self, **kw):
+        self.sent.append(list(kw["messages"]))
+        return NS(stop_reason="end_turn", content=[NS(type="text", text="Which one did you mean?")])
+
+
+def test_follow_up_keeps_context():
+    from test_nav import chain_places
+    sig = SignalBus()
+    sig.set_gps({**fix_at(route(), 0, speed=0), "lat": 49.13, "lon": -122.33})
+    nav = NavService(sig, None, router=FakeRouter(), places=chain_places(), favorites=Favorites(None))
+    claude = FakeClaude()
+    settings = Settings(None)
+    settings.update({"anthropic_key": "sk-test"})
+    a = Assistant(sig, settings, nav=nav, client=claude)
+    run(a.handle("navigate to best buy"))
+    out = run(a.handle("the one near the big mall"))          # not a pick: goes to Claude...
+    assert out["source"] == "claude" and out["listen"] is True
+    sent = claude.sent[-1]
+    assert sent[0]["content"].endswith("navigate to best buy")       # ...with the list it was just offered
+    assert "Places offered" in sent[1]["content"] and "lat 49.047," in sent[1]["content"]
+    assert a.choices                                                  # and the list still works after
+    assert run(a.handle("the third one"))["reply"].startswith("Navigating to Best Buy")
+
+    a.last_used -= 600                                                # 10 quiet minutes: a fresh start
+    run(a.handle("what is the meaning of life"))
+    assert len(claude.sent[-1]) == 1

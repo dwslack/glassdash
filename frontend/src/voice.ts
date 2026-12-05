@@ -69,22 +69,28 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
   let rec: Rec | null = null;
   let hideTimer: number | undefined;
 
-  const show = (h: string, r: string, keep = false) => {
+  /** A hiccup while a list of places is up ("didn't hear anything") keeps the list, so the driver can still pick. */
+  const show = (h: string, r: string, keep = false, keepList = false) => {
     bubble.hidden = false;
-    choicesEl.hidden = true;
+    if (!keepList) choicesEl.hidden = true;
     heard.textContent = h;
     replyEl.textContent = r;
     clearTimeout(hideTimer);
     if (!keep) hideTimer = window.setTimeout(() => { if (document.activeElement !== typed) bubble.hidden = true; }, 12000);
   };
-  const speak = (text: string) => {
-    if (!text || !settings.voice) return;
-    if (piSay(text) || !("speechSynthesis" in window)) return;
+  /** Say it (Pi speakerphone or the iPad's voice); then() runs when it has finished, or at once if silent. */
+  const speak = (text: string, then?: () => void) => {
+    if (!text || !settings.voice) { then?.(); return; }
+    if (piVoice) { piSpeak(text).then(() => then?.()); return; }
+    if (!("speechSynthesis" in window)) { then?.(); return; }
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = "en-CA";
+    if (then) { u.onend = () => then(); u.onerror = () => then(); }
     speechSynthesis.speak(u);
   };
+  // After a question back ("Which one?"), listen again so the driver can just answer.
+  const listenAgain = () => window.setTimeout(() => listen(true), 250);
 
   // Several places matched ("navigate to Best Buy"): list them; tap one, or say "the second one" / a town.
   function showChoices(said: string, reply: string, choices: Choice[]) {
@@ -103,9 +109,7 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
     });
     choicesEl.hidden = false;
     hideTimer = window.setTimeout(() => { bubble.hidden = true; }, 90000); // dashd forgets the list after 90 s
-    // The question is spoken too; on the Pi, listen for the answer right after it.
-    if (settings.voice && piVoice) piSpeak(reply).then(() => { if (!choicesEl.hidden) piListen(); });
-    else speak(reply);
+    speak(reply, () => { if (!choicesEl.hidden) listenAgain(); });
   }
 
   async function send(body: { text?: string; choice?: number }, said: string) {
@@ -114,8 +118,8 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
       const r = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const out = r.ok ? await r.json() : { reply: "The dash didn't answer.", actions: [] };
       if (out.choices?.length) { showChoices(`“${said}”`, out.reply, out.choices); return; }
-      show(`“${said}”`, out.reply);
-      speak(out.reply);
+      show(`“${said}”`, out.reply, out.listen);
+      speak(out.reply, out.listen ? listenAgain : undefined);
       for (const a of out.actions ?? []) runAction(a);
     } catch {
       show(`“${said}”`, "Can't reach the dash computer.");
@@ -135,11 +139,13 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
     if (piListening) { fetch("/api/pivoice/stop", { method: "POST" }).catch(() => {}); return; }
     piListening = true;
     button.classList.add("listening");
-    show("Listening…", "", true);
+    heard.textContent = "Listening…";
+    bubble.hidden = false;
     try {
       const r = await fetch("/api/pivoice/listen", { method: "POST" });
       const out = r.ok ? await r.json() : { text: "", error: "The dash didn't answer." };
-      if (out.text) ask(out.text); else show("", out.error || "I didn't catch that.");
+      const listing = !choicesEl.hidden;
+      if (out.text) ask(out.text); else show("", out.error || "I didn't catch that.", listing, listing);
     } catch {
       show("", "Can't reach the dash computer.");
     } finally {
@@ -148,22 +154,24 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
     }
   }
 
-  button.onclick = () => {
-    if (piVoice) { piListen(); return; }
-    if ("speechSynthesis" in window) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance("")); } // unlock iPad speech
-    if (rec) { rec.stop(); return; }
+  /** Listen once. auto: started by the dash after a question, not by a tap (keeps the list on screen). */
+  function listen(auto = false) {
+    if (piVoice) { if (!auto || !piListening) piListen(); return; }
+    if (rec) { if (!auto) rec.stop(); return; }
     if (!window.isSecureContext) {
-      show("", "The microphone needs the dash opened over HTTPS. See the README: just https-cert. You can type below.", true);
+      if (!auto) show("", "The microphone needs the dash opened over HTTPS. See the README: just https-cert. You can type below.", true);
       return;
     }
-    if (!SR) { show("", "This browser has no speech recognition. You can type below.", true); return; }
+    if (!SR) { if (!auto) show("", "This browser has no speech recognition. You can type below.", true); return; }
     rec = new SR();
     rec.lang = "en-CA";
     rec.interimResults = true;
     rec.continuous = false;
     let finalText = "";
     button.classList.add("listening");
-    show("Listening…", "", true);
+    heard.textContent = "Listening…";
+    bubble.hidden = false;
+    clearTimeout(hideTimer);
     rec.onresult = (e) => {
       let text = "";
       for (let i = 0; i < e.results.length; i++) {
@@ -173,9 +181,11 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
       heard.textContent = text;
     };
     rec.onerror = (e) => {
-      const why = e.error === "not-allowed" ? "Microphone permission was refused. Allow it for this site in Safari settings."
+      // Safari may not let the page start listening by itself: then the driver taps the mic to answer.
+      const why = e.error === "not-allowed" ? (auto ? "Tap the mic to answer." : "Microphone permission was refused. Allow it for this site in Safari settings.")
         : e.error === "network" ? "Speech recognition needs a connection." : e.error === "no-speech" ? "I didn't hear anything." : `Speech error: ${e.error}`;
-      show("", why);
+      const listing = !choicesEl.hidden;
+      show("", why, auto || listing, listing);
     };
     rec.onend = () => {
       button.classList.remove("listening");
@@ -183,6 +193,11 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
       const t = finalText.trim() || heard.textContent?.replace(/^Listening…$/, "").trim();
       if (t) ask(t);
     };
-    rec.start();
+    try { rec.start(); } catch { rec = null; button.classList.remove("listening"); }
+  }
+
+  button.onclick = () => {
+    if (!piVoice && "speechSynthesis" in window) { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance("")); } // unlock iPad speech
+    listen();
   };
 }

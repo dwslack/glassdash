@@ -102,6 +102,7 @@ def _fmt_clock(ts: float) -> str:
 
 
 CHOICE_TTL_S = 90
+CONVO_S = 300            # follow-ups within 5 minutes continue the same conversation
 MAX_CHOICES = 4
 WORDS = ["one", "two", "three", "four"]
 ORDINALS = [("1", "1st", "one", "first"), ("2", "2nd", "two", "second", "to", "too"),
@@ -164,7 +165,6 @@ class Assistant:
             i = self.pick(t)
             if i is not None:
                 return await self.choose(i)
-        self.choices = []  # anything else moves on
 
         if re.fullmatch(r"(stop|end|cancel|quit|exit)( the)? (navigation|navigating|route|directions|guidance)|stop navigating", t):
             if self.nav is None or self.nav.nav is None:
@@ -230,21 +230,28 @@ class Assistant:
                             for p in places]}
 
     def pick(self, t: str) -> int | None:
-        """Which offered place "the second one", "two", "number 2", "Langley", "the closest" means."""
+        """Which offered place an answer means: "the second one", "two", "number 2", "go to the third",
+        "the one in Langley", "Langley please", "the closest". None if it doesn't say."""
         n = len(self.choices)
-        t = re.sub(r"[^\w' ]", "", t).strip()
-        t = re.sub(r"^(the |number |go to |take me to |navigate to |pick |choose )+", "", t)
-        t = re.sub(r"( one| please)+$", "", t).strip()
-        if t in ("closest", "nearest", "first", "1", "1st", "one"):
+        t = re.sub(r"[^\w' ]", " ", t.lower())
+        t = re.sub(r"\s+", " ", t).strip()
+        bare = re.sub(r"^(the |number |option |go to |take me to |navigate to |pick |choose |let's do |i'?ll take )+", "", t)
+        bare = re.sub(r"( one| please| thanks| thank you)+$", "", bare).strip()
+        for i, words in enumerate(ORDINALS[:n]):   # the whole answer is a number: "two", "2", "to"
+            if bare in words:
+                return i
+        if bare in ("closest", "nearest") or re.search(r"\b(closest|nearest)\b", t):
             return 0
-        if t in ("last", "furthest", "farthest"):
+        if bare in ("last", "furthest", "farthest") or re.search(r"\b(last|furthest|farthest) one\b", t):
             return n - 1
-        for i, words in enumerate(ORDINALS[:n]):
-            if t in words:
+        for i in range(n):   # in a sentence: "go to the second one", "number 3 please", "option two"
+            ordinal, number = ORDINALS[i][3], ORDINALS[i][2]
+            if re.search(rf"\b({ordinal}|{i + 1}(st|nd|rd|th))\b", t) \
+                    or re.search(rf"\b(number|option|choice) ({number}|{i + 1})\b", t):
                 return i
         for i, p in enumerate(self.choices):
             city = (p.get("city") or "").lower()
-            if city and (t == city or re.search(rf"\b{re.escape(city)}\b", t)):
+            if city and re.search(rf"\b{re.escape(city)}\b", t):
                 return i
         return None
 
@@ -346,10 +353,8 @@ class Assistant:
         client = self.client()
         if client is None:
             return {"reply": "I can only do basic commands until an Anthropic API key is added in Settings."}
-        now = time.time()
-        if now - self.last_used > 180 or len(self.history) > 30:
-            self.history = []  # a new conversation after a few quiet minutes
-        self.last_used = now
+        if len(self.history) > 30:
+            self.history = []
         messages = self.history + [{"role": "user", "content": f"[{time.strftime('%A %-I:%M %p')}] {text}"}]
         actions: list[str] = []
         import anthropic
@@ -400,13 +405,40 @@ class Assistant:
         self.history = messages if messages[-1]["role"] == "assistant" else []
         return {"reply": reply or "Done.", "actions": actions}
 
+    def remember(self, said: str, out: dict) -> None:
+        """Keep a command answered here in the conversation, so a follow-up that goes to Claude
+        ("the one by the highway") knows what was just said, including any places offered."""
+        reply = out.get("reply") or "Done."
+        if self.choices and out.get("choices"):
+            reply += " [Places offered, in order: " + "; ".join(
+                f"{i + 1}. {p['name']}, {p.get('city') or '?'} (lat {p['lat']}, lon {p['lon']})"
+                for i, p in enumerate(self.choices)) + ". Use start_navigation with these coordinates.]"
+        if self.history and self.history[-1]["role"] != "assistant":
+            self.history = []
+        self.history = self.history + [{"role": "user", "content": f"[{time.strftime('%A %-I:%M %p')}] {said}"},
+                                       {"role": "assistant", "content": reply}]
+
     async def handle(self, text: str, choice: int | None = None) -> dict:
+        now = time.time()
+        if now - self.last_used > CONVO_S:   # a new conversation after a few quiet minutes
+            self.history, self.choices = [], []
+        self.last_used = now
         if choice is not None:  # a tap on one of the offered places
-            return {"actions": [], **(await self.choose(choice)), "source": "local"}
+            out = await self.choose(choice)
+            self.remember(f"(tapped option {choice + 1})", out)
+            return {"actions": [], **out, "source": "local", "listen": False}
         text = (text or "").strip()[:500]
         if not text:
-            return {"reply": "I didn't catch that.", "source": "local"}
+            return {"reply": "I didn't catch that.", "source": "local", "listen": False}
+        log.info("asked: %r", text)
         out = await self.local(text)
         if out is not None:
-            return {"actions": [], **out, "source": "local"}
-        return {"actions": [], **(await self.ask_claude(text)), "source": "claude"}
+            if not out.get("choices"):
+                self.choices = []   # moved on to something else
+            self.remember(text, out)
+            out = {"actions": [], **out, "source": "local"}
+        else:
+            out = {"actions": [], **(await self.ask_claude(text)), "source": "claude"}
+        # A question back to the driver ("Which one?"): the screen listens again for the answer.
+        out["listen"] = out["reply"].rstrip().endswith("?")
+        return out
