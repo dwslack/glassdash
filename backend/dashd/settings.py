@@ -24,6 +24,18 @@ DEFAULTS: dict = {
     "assistant_model": "claude-haiku-5-5",
     "dash_views": {},         # per dash view, the widgets the user swapped in: {view: {hero, tiles: [...]}}
     "auto_tow_view": True,    # switch to the Tow view when the transmission runs hot
+    # Remote check-in (checkin.py). Off by default: nothing leaves the Pi until it's set up.
+    "checkin_push": False,    # push "parked" and problem notifications through ntfy
+    "checkin_ntfy_url": "",   # full topic URL, e.g. https://ntfy.sh/<long random name>
+    "checkin_ntfy_token": "",  # ntfy access token, if the topic is protected
+    "checkin_ntfy_location": True,  # include where the truck is in notifications
+    # Dashcam (dashcam.py). Off until a camera is fitted and this is turned on.
+    "dashcam": False,
+    "dashcam_quality": "1080p",  # 1080p (about 2.2 GB an hour) | 720p (about 1.3 GB an hour)
+    "dashcam_cap_gb": 16,     # loop recording size; the oldest unsaved clips go first
+    "dashcam_brake_g": 0.45,  # save the clip when the truck slows harder than this (g)
+    "dashcam_flip": False,    # camera mounted upside down (rotate 180°)
+    "dashcam_source": "pi",   # pi (camera port) | usb (a UVC webcam)
     "trailer": "",            # id of the trailer being towed (data/trailers.json), "" = none
     "grade_warn_pct": 6,      # hills this steep or steeper, for 800 m or more, are flagged on the route
     "grade_voice": True,      # speak a warning before steep descents and long climbs while towing
@@ -35,12 +47,14 @@ LIMITS = {
     "coolant_warn": (80, 130), "coolant_bad": (80, 135), "trans_warn": (60, 140), "trans_bad": (60, 150),
     "volts_low": (11, 15), "volts_bad": (10, 14), "volts_high": (14, 17),
     "oil_pressure_min": (0, 300), "oil_temp_warn": (90, 160), "grade_warn_pct": (3, 12),
+    "dashcam_cap_gb": (2, 400), "dashcam_brake_g": (0.2, 1.0),
 }
 MAP_VIEWS = ("north", "heading", "3d")
 CHOICES = {"night": ("auto", "on", "off"), "basemap": ("street", "satellite"),
            "map_view": MAP_VIEWS, "map_view_nav": MAP_VIEWS,
-           "assistant_model": ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")}
-SECRETS = ("anthropic_key",)
+           "assistant_model": ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"),
+           "dashcam_quality": ("1080p", "720p"), "dashcam_source": ("pi", "usb")}
+SECRETS = ("anthropic_key", "checkin_ntfy_token")
 
 
 def mask(values: dict) -> dict:
@@ -112,6 +126,8 @@ class Settings:
                 if not isinstance(v, str) or len(v) > MAX_STR:
                     raise ValueError(f"{k} must be text up to {MAX_STR} characters")
                 v = v.strip()
+                if k == "checkin_ntfy_url" and v and not v.startswith(("https://", "http://")):
+                    raise ValueError("checkin_ntfy_url must be a web address, like https://ntfy.sh/your-topic")
             clean[k] = v
         self.values.update(clean)
         if self.path is not None:

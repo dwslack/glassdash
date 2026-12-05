@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .bus import SignalBus
+from .checkin import CheckIn
+from .dashcam import Dashcam
 from .diag import Diagnostics
 from .geo import dist
 from .nav.service import NavError, NavService
@@ -25,6 +29,7 @@ from . import tow
 from .upkeep import Upkeep, router as upkeep_router
 
 PUSH_HZ = 20
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # iPad home-screen app manifest
 
 
 def create_app(
@@ -40,6 +45,8 @@ def create_app(
     nav: NavService | None = None,
     profile: Profile | None = None,
     tap: Tap | None = None,
+    checkin: CheckIn | None = None,
+    dashcam: Dashcam | None = None,
     trailers: tow.Trailers | None = None,
     upkeep: Upkeep | None = None,
 ) -> FastAPI:
@@ -257,6 +264,58 @@ def create_app(
         need_trips().reset_counter(name)
         return {"ok": True}
 
+    # Remote check-in: a small status for the phone page (checkin.html), and the ntfy test.
+    checkin = checkin or CheckIn(sig, trips, settings)
+    app.state.checkin = checkin
+
+    @app.get("/api/checkin")
+    def checkin_status():
+        return checkin.status()
+
+    @app.post("/api/checkin/test")
+    async def checkin_test():
+        return await checkin.test()
+
+    # Dashcam: status, clip list, play/download (Range requests, so the iPad can seek), keep, delete.
+    def need_dashcam() -> Dashcam:
+        if dashcam is None:
+            raise HTTPException(503, "no dashcam on this dash")
+        return dashcam
+
+    @app.get("/api/dashcam")
+    def dashcam_status():
+        if dashcam is None:
+            return {"enabled": False, "recording": False, "summary": "No dashcam on this dash."}
+        return dashcam.status()
+
+    @app.get("/api/dashcam/clips")
+    def dashcam_clips():
+        return need_dashcam().clips()
+
+    @app.get("/api/dashcam/clips/{kind}/{name}")
+    def dashcam_clip(kind: str, name: str, download: bool = False):
+        p = need_dashcam().clip_path(kind, name)
+        if p is None:
+            raise HTTPException(404, "no such clip")
+        return FileResponse(p, media_type="video/mp4", filename=name if download else None,
+                            content_disposition_type="attachment" if download else "inline")
+
+    @app.post("/api/dashcam/save")
+    def dashcam_save():
+        return need_dashcam().save("manual")
+
+    @app.post("/api/dashcam/clips/loop/{name}/keep")
+    def dashcam_keep(name: str):
+        if not need_dashcam().keep_loop_clip(name):
+            raise HTTPException(404, "no such clip")
+        return {"ok": True}
+
+    @app.delete("/api/dashcam/clips/{kind}/{name}")
+    def dashcam_delete(kind: str, name: str):
+        if not need_dashcam().delete(kind, name):
+            raise HTTPException(404, "no such clip, or it's still recording")
+        return {"ok": True}
+
     @app.get("/glassdash-ca.crt")
     def ca_cert():
         # The public certificate of the local CA from `just https-cert`, for installing on the iPad.
@@ -403,7 +462,7 @@ def create_app(
         except (WebSocketDisconnect, RuntimeError):
             pass
 
-    # Offline map files (see `just map-bc` / `just map-assets`). Served with HTTP Range
+    # Offline map files (see `just map` / `just map-assets`). Served with HTTP Range
     # support, which the PMTiles reader needs.
     if map_dir is not None:
         for sub, route in (("maps", "/tiles"), ("map-assets", "/map-assets")):

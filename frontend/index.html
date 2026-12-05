@@ -4,6 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Glass dash" />
+    <meta name="theme-color" content="#0b1118" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <title>Glass dash</title>
   </head>
   <body>
@@ -17,13 +23,16 @@
     <main id="diag" hidden></main>
     <main id="settings" hidden></main>
     <main id="learn" hidden></main>
+    <main id="clips" hidden></main>
     <main id="fuel" class="upkeep" hidden></main>
     <main id="service" class="upkeep" hidden></main>
     <div id="alerts"></div>
     <div id="toast" hidden></div>
     <div id="dimmer"></div>
+    <div id="waiting" hidden><div><div class="waiting-spin"></div><h1>Waiting for the truck</h1><p>The dash opens by itself as soon as the glass dash WiFi is up. Nothing to tap.</p><p class="waiting-detail"></p></div></div>
     <footer id="status">
       <span id="conn">connecting</span>
+      <button id="rec" hidden title="Dashcam recording. Tap to keep this clip.">● REC</button>
       <nav id="nav"><a href="#home">Home</a><a href="#dash">Dash</a><a href="#truck">Truck</a><a href="#trips">Trips</a><a href="#diag">Diagnostics</a><a href="#settings">Settings</a></nav>
       <button id="debug-toggle">debug</button>
     </footer>

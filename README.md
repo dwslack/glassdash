@@ -41,16 +41,17 @@ These signals aren't on the OBD diagnostic bus. They're on GM's **single-wire CA
 
 ### Maps
 
-- **Street map (offline):** OpenStreetMap data for all of BC as one Protomaps PMTiles file, served by dashd. One-time setup on the Mac (and copy `data/` to the Pi later):
+- **Street map (offline):** OpenStreetMap data for one or more regions (provinces, states) as one Protomaps PMTiles file, served by dashd. One-time setup on the Mac (and copy `data/` to the Pi later):
 
   ```sh
   brew install pmtiles
-  just map-bc-size   # shows the download size first
-  just map-bc        # writes data/maps/bc.pmtiles
-  just map-assets    # label fonts + icons into data/map-assets
+  just regions            # the region ids it knows: bc, ab, wa, ...
+  just map-size bc ab     # shows the download size first
+  just map bc ab          # writes data/maps/offline.pmtiles covering both
+  just map-assets         # label fonts + icons into data/map-assets
   ```
 
-  Without the file the map shows just the route; without the fonts it draws without street names.
+  `just map` with no regions builds BC only. Each region is a padded bounding box, so the map includes a strip of every neighbour. To add a region, add a line to `tools/regions.py`. Without the file the map shows just the route; without the fonts it draws without street names. (Older installs have `data/maps/bc.pmtiles`, which still works until you build `offline.pmtiles`.)
 - **Satellite (online only):** the Satellite button switches to Esri World Imagery, keeping road and place labels on top. It needs internet on whatever is showing the page. In the truck that means the Pi needs a connection (phone hotspot/tether or an LTE dongle), because the iPad is on the Pi's WiFi. Esri's terms don't allow bulk offline caching, so there's no offline satellite. An optional ArcGIS key goes in Settings.
 
 - **Street photos (online only):** the Street photos button shows the nearest Mapillary photo to the truck, or to wherever you tap the map. Needs a free Mapillary client token in Settings. Coverage outside towns is patchy, and there's no Google Street View (by choice).
@@ -85,6 +86,12 @@ What's planned next, in priority order: [docs/roadmap.md](docs/roadmap.md).
 
 [docs/pi-setup.md](docs/pi-setup.md) turns a fresh Raspberry Pi OS card into a running dash with one script (`pi/setup.sh`): CAN HAT, GPS, HTTPS, a WiFi hotspot for the iPad and autostart, plus a bench self-check.
 
+### Optional extras
+
+- **iPad app:** add the dash to the iPad's Home Screen and it runs full screen, opens before the Pi is up ("Waiting for the truck") and reconnects by itself. Setup: [docs/pi-setup.md](docs/pi-setup.md), section 7b.
+- **Dashcam:** loop recording from a Pi camera or USB webcam, keeping the clips around hard braking; play and download them on the iPad. What to buy and setup: [docs/dashcam.md](docs/dashcam.md).
+- **Remote check-in:** a "Truck parked" notification on your phone after each drive (where, battery, distance) and alerts while someone else is driving, plus a live status page over Tailscale. Off by default: [docs/remote-checkin.md](docs/remote-checkin.md).
+
 ## Run it
 
 Needs `just`, Python 3.11+ and Node 18+. On a Mac (the built-in `python3` is 3.9, which is too old):
@@ -109,9 +116,12 @@ Tap **Navigate** on the dash, type a town, business, street or address, and pick
 Everything runs on the Pi with no internet: routing is [Valhalla](https://github.com/valhalla/valhalla) run inside dashd (pip package `pyvalhalla`, no Docker), and search is a SQLite index of OpenStreetMap places. One-time setup, on the Mac:
 
 ```sh
-just nav-data     # installs the engine, downloads BC (about 1.25 GB), builds data/nav (about 430 MB)
-just sim          # restart dashd; Navigate now works, and the sim truck drives the route you pick
+just nav-data         # installs the engine, downloads BC (about 1.25 GB), builds data/nav (about 430 MB)
+just nav-data bc ab   # or several regions: downloads each, merges them (brew install osmium-tool), builds one data/nav
+just sim              # restart dashd; Navigate now works, and the sim truck drives the route you pick
 ```
+
+Use the same region list for `just map` and `just nav-data`, so the map and the routing cover the same area. Downloads are kept in `data/nav/osm/`; `NAV_REFRESH=1 just nav-data bc ab` fetches fresh ones. `just pi-push` checks the Pi has room before copying (the Pi keeps two copies of the data, plus headroom for trips and the dashcam).
 
 Copy `data/nav` (`tiles.tar` and `places.db`) to the Pi along with `data/maps`. The engine needs Python 3.12+ (on the Pi that means Raspberry Pi OS Trixie). Without the data, dashd runs normally and the Navigate panel says what's missing.
 
@@ -207,11 +217,13 @@ backend/dashd/      pids.py (PID table + decoding), obd.py (poller), bus.py (lat
                     maintenance.py, export.py + pdf.py (logbook), upkeep.py (their API),
                     dtc.py + diag.py (trouble codes), isotp.py (multi-frame replies),
                     body.py (single-wire CAN body signals), gpsd.py (real GPS on the Pi),
-                    server.py (HTTP + WebSocket), sim/ (vehicle model, fake ECUs, fake GPS)
+                    server.py (HTTP + WebSocket), checkin.py (remote check-in), dashcam.py,
+                    sim/ (vehicle model, fake ECUs, fake GPS)
 backend/tests/      unit + simulator round-trip tests
 vehicles/           vehicle profiles: PIDs, body-bus frames, gauge ranges; schema.json; see CONTRIBUTING.md
 frontend/           Vite + TypeScript + MapLibre GL
 sim/tracks/         GPS routes for the simulator
+tools/              make_route.py (sim routes), regions.py (map regions for just map / nav-data)
 pi/                 setup.sh + selfcheck.sh for the Pi, systemd units, helper scripts (docs/pi-setup.md)
 ```
 

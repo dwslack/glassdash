@@ -184,8 +184,9 @@ if [ "$scheme" = https ]; then
 else
   warn "serving plain HTTP: the iPad mic won't work (re-run setup to make a certificate)"
 fi
-[ -f "$DATA/maps/bc.pmtiles" ] && pass "offline map $(du -h "$DATA/maps/bc.pmtiles" | cut -f1)" \
-  || warn "no offline map ($DATA/maps/bc.pmtiles)"
+map="$DATA/maps/offline.pmtiles"; [ -f "$map" ] || map="$DATA/maps/bc.pmtiles"
+[ -f "$map" ] && pass "offline map $(du -h "$map" | cut -f1) ($(cat "$DATA/maps/regions.txt" 2>/dev/null || echo bc))" \
+  || warn "no offline map ($DATA/maps/offline.pmtiles)"
 [ -f "$DATA/nav/tiles.tar" ] && pass "offline routing data present" || warn "no offline routing data ($DATA/nav)"
 
 # ---------------------------------------------------------------------------------------------
@@ -202,6 +203,28 @@ elif [ -n "$active" ]; then
     || warn "no hotspot configured (re-run setup)"
 else
   warn "wlan0 not connected to anything"
+fi
+
+# ---------------------------------------------------------------------------------------------
+head_ "Dashcam and remote check-in (optional)"
+if command -v rpicam-hello >/dev/null; then
+  if rpicam-hello --list-cameras 2>&1 | grep -qE '^\s*0\s*:'; then
+    pass "camera found: $(rpicam-hello --list-cameras 2>&1 | grep -E '^\s*0\s*:' | sed -E 's/^\s*0\s*:\s*//' | cut -c1-60)"
+  else
+    warn "no camera on the camera port (fine if you haven't fitted one)"
+  fi
+else
+  warn "camera tools not installed (re-run setup)"
+fi
+if mountpoint -q /mnt/dashcam; then
+  pass "dashcam clips go to the USB drive at /mnt/dashcam ($(df -h --output=avail /mnt/dashcam | tail -1 | tr -d ' ') free)"
+else
+  pass "dashcam clips would go to the SD card ($(df -h --output=avail "$DATA" | tail -1 | tr -d ' ') free); a USB drive is better, see docs/dashcam.md"
+fi
+if command -v glassdash-remote >/dev/null && command -v tailscale >/dev/null; then
+  glassdash-remote status | sed 's/^/     /'
+else
+  pass "Tailscale not set up (optional: docs/remote-checkin.md)"
 fi
 
 # ---------------------------------------------------------------------------------------------

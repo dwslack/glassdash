@@ -22,6 +22,7 @@ export interface Snapshot {
   body?: Body | null;
   nav?: NavState | null;
   sim?: { scenario: string; key_off: boolean; night: boolean } | null; // only when dashd runs the simulator
+  dashcam?: { on: boolean; recording: boolean; saved_ts: number | null } | null;
 }
 
 export interface NavState {

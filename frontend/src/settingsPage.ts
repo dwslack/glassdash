@@ -1,7 +1,7 @@
 import { DEFAULTS, onSettings, saveSettings, settings, type Settings } from "./settings";
 import { deleteTrailer, kg, loadTow, onTow, saveTrailer, type Trailer } from "./tow";
 
-type Field = { key: keyof Settings; label: string; hint?: string; step?: number; unit?: string };
+type Field = { key: keyof Settings; label: string; hint?: string; step?: number; unit?: string; options?: [string, string][] };
 const SECTIONS: { title: string; fields: Field[] }[] = [
   { title: "Display", fields: [
     { key: "night", label: "Night mode", hint: "Auto switches at dusk for where the truck is." },
@@ -27,6 +27,20 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
   { title: "Voice assistant (needs internet)", fields: [
     { key: "anthropic_key", label: "Anthropic API key", hint: "From console.anthropic.com, API keys. Basic commands (navigate home, stop, recenter, gauge readings) work without it. Stored only on the dash computer." },
     { key: "assistant_model", label: "Claude model", hint: "Haiku 5.5 (default) is the fastest and well under a cent per question; Opus 5.5 handles open-ended questions best but is slower and about 3-5 cents." },
+  ] },
+  { title: "Remote check-in (needs internet on the Pi)", fields: [
+    { key: "checkin_push", label: "Send notifications to my phone", hint: "\"Parked\" with where and battery voltage after each drive, and serious problems while driving (check engine, not charging, overheating). Sent through ntfy when the Pi has internet (phone tethered by USB). Live status from anywhere is a separate step: see docs/remote-checkin.md." },
+    { key: "checkin_ntfy_url", label: "ntfy topic address", hint: "e.g. https://ntfy.sh/ followed by a long random name only you know. Subscribe to the same topic in the ntfy app on your phone. Anyone who knows a public topic name can read it, so make it long and random, or use a token." },
+    { key: "checkin_ntfy_token", label: "ntfy access token (optional)", hint: "Only for a protected topic (ntfy account or your own server). Stored only on the dash computer." },
+    { key: "checkin_ntfy_location", label: "Include the truck's location", hint: "Adds the position and an OpenStreetMap link. Turn off to send only distance, battery and problems." },
+  ] },
+  { title: "Dashcam", fields: [
+    { key: "dashcam", label: "Record", hint: "Needs a Raspberry Pi camera on the Pi's camera port (see docs/dashcam.md). Records in 1-minute clips while the Pi is on, and overwrites the oldest." },
+    { key: "dashcam_source", label: "Camera", options: [["pi", "Pi camera"], ["usb", "USB camera"]], hint: "Pi camera: on the Pi's camera port (ribbon cable). USB camera: any UVC webcam that does MJPEG." },
+    { key: "dashcam_quality", label: "Quality", options: [["1080p", "1080p"], ["720p", "720p"]], hint: "1080p: about 2.2 GB an hour and one of the Pi's four CPU cores. 720p: about 1.3 GB an hour, less than half the CPU." },
+    { key: "dashcam_cap_gb", label: "Loop size", unit: "GB", step: 1, hint: "How much the loop may use. Saved clips don't count and are never overwritten. Recording also stops if the disk gets below 3 GB free." },
+    { key: "dashcam_flip", label: "Camera is upside down", hint: "Turn on if the picture is upside down (camera hung from the mirror mount with the cable at the top)." },
+    { key: "dashcam_brake_g", label: "Save on hard braking above", unit: "g", step: 0.05, hint: "0.45 g is a hard stop; normal braking is under 0.3 g. Saves the 30 s before and after." },
   ] },
   { title: "Alert thresholds", fields: [
     { key: "coolant_warn", label: "Coolant warning", unit: "°C" }, { key: "coolant_bad", label: "Coolant critical", unit: "°C" },
@@ -54,7 +68,10 @@ export function mountSettings(root: HTMLElement): void {
       row.className = "setting";
       const d = DEFAULTS[f.key];
       let input: HTMLInputElement | HTMLSelectElement;
-      if (f.key === "night") {
+      if (f.options) {
+        input = document.createElement("select");
+        input.innerHTML = f.options.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+      } else if (f.key === "night") {
         input = document.createElement("select");
         input.innerHTML = `<option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option>`;
       } else if (f.key === "map_view" || f.key === "map_view_nav") {
@@ -88,6 +105,8 @@ export function mountSettings(root: HTMLElement): void {
       });
     }
     inner.appendChild(s);
+    if (sec.title.startsWith("Remote check-in")) mountCheckinTest(s, msg);
+    if (sec.title === "Dashcam") mountDashcamStatus(s);
   }
   mountVehicle(inner, msg);
   mountTrailers(inner, msg);
@@ -96,7 +115,8 @@ export function mountSettings(root: HTMLElement): void {
   reset.textContent = "Reset all to defaults";
   reset.onclick = async () => {
     if (!confirm("Reset every setting to its default?")) return;
-    const { anthropic_key: _k, vehicle: _v, trailer: _t, ...rest } = DEFAULTS; // keep the API key, vehicle and trailer
+    // keep the API key, the vehicle, the trailer and the check-in topic
+    const { anthropic_key: _k, vehicle: _v, trailer: _tr, checkin_ntfy_url: _u, checkin_ntfy_token: _t, ...rest } = DEFAULTS;
     const err = await saveSettings(rest);
     msg.textContent = err ? `Not saved: ${err}` : "Defaults restored.";
   };
@@ -177,6 +197,41 @@ async function mountVehicle(inner: HTMLElement, msg: HTMLElement): Promise<void>
   learn.innerHTML = `<span class="name">Map a signal<small>Find which CAN frame and bit follows a door, lock or light on your vehicle, and get the profile lines to add it. See CONTRIBUTING.md to share it.</small></span><span class="ctl"><a class="btn" href="#learn">Open</a></span>`;
   s.appendChild(learn);
   inner.insertBefore(s, inner.children[1] ?? null);
+}
+
+// "Send a test" for the check-in notifications, plus where the phone page is.
+function mountCheckinTest(s: HTMLElement, msg: HTMLElement): void {
+  const row = document.createElement("div");
+  row.className = "setting";
+  row.innerHTML = `<span class="name">Test<small>Sends a test notification now (the Pi needs internet). The phone status page is <a href="/checkin.html">/checkin.html</a> on this dash.</small></span><span class="ctl"><button>Send a test</button></span>`;
+  const btn = row.querySelector("button")!;
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      const r = await (await fetch("/api/checkin/test", { method: "POST" })).json();
+      msg.textContent = r.ok ? "Test sent. It should be on your phone in a few seconds." : `Test not sent: ${r.error}`;
+      msg.className = "settings-msg" + (r.ok ? "" : " err");
+    } catch { msg.textContent = "Test not sent: dash not reachable"; msg.className = "settings-msg err"; }
+    btn.disabled = false;
+  };
+  s.appendChild(row);
+}
+
+// Dashcam: what it's doing, and a link to the clips.
+function mountDashcamStatus(s: HTMLElement): void {
+  const row = document.createElement("div");
+  row.className = "setting";
+  row.innerHTML = `<span class="name">Status<small class="dc-status">checking…</small></span><span class="ctl"><a class="btn" href="#clips">Clips</a></span>`;
+  const st = row.querySelector<HTMLElement>(".dc-status")!;
+  const refresh = async () => {
+    try {
+      const d = await (await fetch("/api/dashcam")).json();
+      st.textContent = d.summary;
+    } catch { st.textContent = "dash not reachable"; }
+  };
+  refresh();
+  setInterval(() => { if (!s.closest("[hidden]")) refresh(); }, 5000);
+  s.appendChild(row);
 }
 
 // Trailers: pick the one hitched up, and add or edit each one's size and weight. Routing uses them to avoid

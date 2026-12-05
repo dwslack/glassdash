@@ -16,6 +16,8 @@ import uvicorn
 
 from .body import BodyDecoder, BodyListener
 from .bus import SignalBus
+from .checkin import CheckIn
+from .dashcam import Dashcam, pick_dir
 from .diag import Diagnostics
 from . import gpsd
 from .nav.favorites import Favorites
@@ -42,7 +44,8 @@ SIM_BODY_CHANNEL = "glassdash-sim-body"
 
 
 def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir: Path, scenario: str = "",
-          body_channel: str | None = None, nav_dir: Path | None = None, gps: str = "127.0.0.1:2947"):
+          body_channel: str | None = None, nav_dir: Path | None = None, gps: str = "127.0.0.1:2947",
+          dashcam_dir: Path | None = None):
     sig = SignalBus()
     # Sim drives go in their own file so they never mix with real ones.
     trip_log = TripLog(data_dir / ("trips-sim.db" if source == "sim" else "trips.db"))
@@ -59,6 +62,8 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
     pids, body_frames = profile.pids, profile.frames
     decoder = BodyDecoder(body_frames)
     tap = Tap()
+    checkin = CheckIn(sig, trip_log, settings)
+    dashcam = Dashcam(sig, settings, dashcam_dir or pick_dir(data_dir))
     favorites = Favorites(data_dir / "favorites.json")
     # Fill-ups, odometer, maintenance, logbook. The sim works out fuel calibration but never
     # writes it to Settings, which it shares with the real truck.
@@ -141,6 +146,9 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         app.state.diag = Diagnostics(poller, sig)
         tasks.append(asyncio.create_task(poller.run(stop)))
         tasks.append(asyncio.create_task(app.state.diag.watch_mil(stop)))
+        tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings).run(stop)))
+        tasks.append(asyncio.create_task(checkin.run(stop)))
+        tasks.append(asyncio.create_task(dashcam.run(stop)))
         tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings, trailer=lambda: app.state.rig()["trailer"]).run(stop)))
         tasks.append(asyncio.create_task(upkeep.meter.run(stop)))
         try:
@@ -156,8 +164,8 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
             app.state.diag = None
 
     app = create_app(sig, lifespan=lifespan, frontend_dist=ROOT / "frontend" / "dist", track=track, trips=trip_log, pids=pids,
-                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, upkeep=upkeep,
-                     trailers=Trailers(data_dir / "trailers.json"))
+                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, checkin=checkin,
+                     dashcam=dashcam, upkeep=upkeep, trailers=Trailers(data_dir / "trailers.json"))
     return app
 
 
@@ -176,6 +184,8 @@ def main() -> None:
     ap.add_argument("--gps", default="127.0.0.1:2947",
                     help="socketcan only: gpsd HOST:PORT for the real GPS; '' to disable")
     ap.add_argument("--nav-dir", type=Path, default=None, help="offline routing + search data (default DATA/nav)")
+    ap.add_argument("--dashcam-dir", type=Path, default=None,
+                    help="where dashcam clips go (default /mnt/dashcam if a drive is mounted there, else DATA/dashcam)")
     ap.add_argument("--tls-dir", type=Path, default=None,
                     help="serve HTTPS with cert.pem + key.pem from here (default DATA/tls if present; the iPad mic needs it)")
     ap.add_argument("--host", default="0.0.0.0")
@@ -189,7 +199,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     try:
         app = build(args.source, args.channel, args.vehicle, args.track, args.data, args.scenario,
-                    args.body_channel, args.nav_dir, args.gps)
+                    args.body_channel, args.nav_dir, args.gps, args.dashcam_dir)
     except ProfileError as e:
         ap.error(str(e))
     tls = args.tls_dir or args.data / "tls"
