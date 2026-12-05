@@ -198,6 +198,25 @@ body.night .slot { background: #0c0a08; }
 #nav-bar button { background: #16202a; color: var(--fg); border: 1px solid #2a3540; border-radius: 8px; padding: 8px 12px; font-size: 15px; }
 #nav-bar button.off { color: var(--dim); }
 #nav-bar button.end { color: #ff8080; border-color: #5a2a2a; }
+#nav-bar button.on { border-color: #34d17a; color: #34d17a; }
+#nav-banner { cursor: pointer; }
+#nav-steps { position: absolute; right: 10px; top: 64px; z-index: 4; width: min(440px, 58%); display: flex; flex-direction: column;
+  max-height: calc(100% - 200px); background: #0d131af0; border: 1px solid #2a3540; border-radius: 10px; box-shadow: 0 4px 16px #0008; overflow: hidden; }
+#nav-steps[hidden] { display: none; }
+#nav-steps .head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; min-height: 44px; background: #16202a;
+  color: var(--fg); border: none; border-bottom: 1px solid #2a3540; font-size: 15px; text-align: left; cursor: pointer; }
+#nav-steps .head .title { font-weight: 700; }
+#nav-steps .head .count { flex: 1; color: var(--dim); }
+#nav-steps .head .chev { color: var(--accent); font-weight: 600; }
+#nav-steps ol { margin: 0; padding: 0; list-style: none; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+#nav-steps li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #1c2630; font-size: 16px; }
+#nav-steps li:last-child { border-bottom: none; }
+#nav-steps li.next { background: #0e3b22; }
+#nav-steps li .icon { flex: none; display: flex; color: #fff; }
+#nav-steps li .what { flex: 1; min-width: 0; }
+#nav-steps li em { flex: none; font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; }
+#nav-steps li.none { color: var(--dim); }
+#nav-steps .exitno { display: inline-block; background: #f5c400; color: #111; font-size: 12px; font-weight: 700; padding: 0 5px; border-radius: 4px; margin-right: 6px; }
 body:has(#nav-banner:not([hidden])) #truck-mini { top: auto; bottom: 160px; }
 body:has(#nav-bar:not([hidden])) #alerts { bottom: 104px; }
 body:has(#nav-banner:not([hidden])) #map-note { top: auto; bottom: 70px; left: 96px; }
@@ -382,3 +401,8 @@ body:has(#voice-bubble:not([hidden])) #alerts { bottom: 240px; }
 .scen-route select { margin-left: 8px; background: #0d131a; color: var(--fg); border: 1px solid #243040; border-radius: 4px; padding: 6px 8px; font-size: 14px; }
 .scen-note { font-size: 12px; color: var(--dim); margin-top: 12px; }
 .scen-note code { color: var(--fg); }
+
+#compass { display: flex; align-items: center; gap: 2px; padding: 4px 8px; min-width: 44px; justify-content: center; }
+#compass svg { transition: transform 0.25s linear; }
+#compass span { font-size: 13px; font-weight: 700; }
+#compass span:empty { display: none; }

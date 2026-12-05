@@ -123,6 +123,8 @@ class Navigator:
             "status": self.status,
             "dest": r.dest,
             "road": step.name,
+            "step": i,
+            "done_m": round(d),
             "next": {
                 "type": nxt.type, "modifier": nxt.modifier, "exit": nxt.exit, "exit_number": nxt.exit_number,
                 "text": banner.text if banner else nxt.name, "sub": banner.sub if banner else "",
