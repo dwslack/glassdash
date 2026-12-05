@@ -73,7 +73,7 @@ vented top.
 - Flat back for 3M Dual Lock. Optional screw ears (`mount_ears = true`).
 - "12V" debossed on the lid over the relay.
 
-Outside size: about 105 x 45 x 29 mm.
+Outside size: about 105 x 47 x 29 mm. No hole for the micro USB (the board is powered from the 12 V terminals) and none for the relay: it has about 3 mm of headroom under the lid.
 
 ## Printing
 

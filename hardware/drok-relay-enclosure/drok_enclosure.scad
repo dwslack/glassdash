@@ -59,7 +59,7 @@ mount_ears   = false;     // screw ears on the ends, as well as Dual Lock
 
 // Wire slots: one per end wall, open from the top rim so pre-wired
 // terminals drop in and the lid closes the slot.
-// [enabled, centre offset from wall middle, width, depth from rim]
+// [enabled, centre offset from the board centreline, width, depth from rim]
 // Left end: constant 12 V +/- and IGN trigger. Right end: COM / NO out.
 slot_left    = [true, 0.8, 18, 7];   // power end: 12 V, ground, IGN trigger
 slot_right   = [true, 3.6, 12, 7];   // relay end: COM and NO
@@ -69,6 +69,7 @@ wall      = 2.4;
 floor_t   = 2.4;
 lid_t     = 2.4;
 clr       = 1.0;    // gap around the board
+clr_usb   = 2.5;    // gap on the micro-USB / relay edge: the USB shell sits at or just past the PCB edge
 boss_d    = 7.5;    // corner screw boss diameter
 end_room  = 9.0;    // extra room at each end for wire bends + bosses
 lid_gap   = 1.0;    // gap between tallest part and lid underside
@@ -89,7 +90,7 @@ $fn = 48;
 
 /* ===================== DERIVED ===================== */
 in_l = board_l + 2*clr + 2*end_room;
-in_w = board_w + 2*clr;
+in_w = board_w + clr + clr_usb;
 in_h = standoff_h + board_t + comp_h + lid_gap;
 out_l = in_l + 2*wall;
 out_w = in_w + 2*wall;
@@ -159,7 +160,7 @@ module wire_slot(s, side) {
   if (s[0]) {
     w = s[2]; d = s[3];
     x = side == 0 ? -1 : out_l - wall - 1;
-    translate([x, out_w/2 + s[1] - w/2, out_h - d])
+    translate([x, by + board_w/2 + s[1] - w/2, out_h - d])
       union() {
         translate([0, 0, w > 2*2 ? 2 : 0]) cube([wall + 2, w, d + 1]);
         // rounded bottom so insulation is not cut
