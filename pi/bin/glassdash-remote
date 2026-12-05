@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Reach the dash from your phone, anywhere, while the Pi is on and has internet (phone tethered by USB).
+# Uses Tailscale: a private network between your own devices. Nothing is opened to the internet.
+#
+#   sudo glassdash-remote setup     install Tailscale + USB tethering support, then sign in (prints a link)
+#   sudo glassdash-remote on        serve the dash on the tailnet: https://<pi name>.<tailnet>.ts.net
+#   sudo glassdash-remote off       stop serving it (Tailscale itself stays signed in)
+#   glassdash-remote status         is it on, the address, and does the Pi have internet
+#
+# Before `on`: in the Tailscale admin console (login.tailscale.com/admin/dns) turn on MagicDNS and
+# HTTPS Certificates, once. Details and the trade-offs: docs/remote-checkin.md.
+set -euo pipefail
+PORT=8000
+
+need_root() { [ "$(id -u)" = 0 ] || { echo "run with sudo: sudo glassdash-remote $*" >&2; exit 1; }; }
+have_ts() { command -v tailscale >/dev/null; }
+
+case "${1:-status}" in
+  setup)
+    need_root setup
+    # usbmuxd lets an iPhone's USB tethering work (it does the "Trust this computer" pairing);
+    # Android USB tethering works without it. NetworkManager brings the link up by itself.
+    apt-get install -y -q --no-install-recommends usbmuxd curl
+    if ! have_ts; then
+      echo "installing Tailscale (from tailscale.com's package repository)"
+      curl -fsSL https://tailscale.com/install.sh | sh
+    fi
+    systemctl enable --now tailscaled
+    echo
+    echo "Sign in: open the link below on your phone or computer and approve this Pi."
+    tailscale up --hostname "$(hostname)" --ssh
+    echo
+    echo "Signed in. Next: turn on MagicDNS + HTTPS Certificates in the admin console, then: sudo glassdash-remote on"
+    ;;
+  on)
+    need_root on
+    have_ts || { echo "Tailscale isn't installed yet: sudo glassdash-remote setup" >&2; exit 1; }
+    # dashd already speaks HTTPS with its own certificate; Tailscale puts a real one in front of it.
+    tailscale serve --bg --https=443 "https+insecure://localhost:$PORT"
+    "$0" status
+    ;;
+  off)
+    need_root off
+    have_ts && tailscale serve --bg --https=443 off || true
+    echo "dash no longer served on the tailnet"
+    ;;
+  status)
+    if ! have_ts; then echo "Tailscale: not installed (sudo glassdash-remote setup)"; exit 0; fi
+    name="$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null || true)"
+    echo "Tailscale: $(tailscale status --peers=false 2>/dev/null | head -1 || echo 'not signed in')"
+    if tailscale serve status 2>/dev/null | grep -q "localhost:$PORT"; then
+      echo "Serving:   yes"
+      [ -n "$name" ] && echo "Phone:     https://$name/checkin.html   (full dash: https://$name/)"
+    else
+      echo "Serving:   no (sudo glassdash-remote on)"
+    fi
+    if curl -fsS -m 5 -o /dev/null https://controlplane.tailscale.com/ 2>/dev/null || ping -c1 -W3 1.1.1.1 >/dev/null 2>&1; then
+      echo "Internet:  yes ($(ip route show default 2>/dev/null | awk '{print $5; exit}'))"
+    else
+      echo "Internet:  no (tether a phone by USB, or join a WiFi with internet)"
+    fi
+    ;;
+  *)
+    echo "usage: glassdash-remote setup|on|off|status" >&2
+    exit 2
+    ;;
+esac

@@ -33,14 +33,17 @@ class Router:
         self.actor = Actor(valhalla_config(nav_dir))
         self.lock = threading.Lock()  # one route at a time; they take well under a second
 
-    def route(self, origin: tuple[float, float], dest: dict, heading: float | None = None) -> NavRoute:
+    def route(self, origin: tuple[float, float], dest: dict, heading: float | None = None,
+              costing: tuple[str, dict] = ("auto", {})) -> NavRoute:
+        """costing: Valhalla costing and its options, e.g. from tow.costing() for the truck and trailer."""
         start = {"lat": origin[0], "lon": origin[1]}
         if heading is not None:
             # Prefer leaving in the direction the truck is already pointing (no surprise U-turn).
             start.update(heading=round(heading) % 360, heading_tolerance=60)
         req = {
             "locations": [start, {"lat": dest["lat"], "lon": dest["lon"]}],
-            "costing": "auto",
+            "costing": costing[0],
+            "costing_options": {costing[0]: costing[1]},
             "units": "kilometers",
             "language": "en-US",
             "format": "osrm",

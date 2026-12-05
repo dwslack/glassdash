@@ -1,5 +1,6 @@
 import "./style.css";
 import { mountAlerts } from "./alerts";
+import { mountClips } from "./clips";
 import { mountDiag } from "./diag";
 import { mountHealth } from "./health";
 import { mountFuel } from "./fuelPage";
@@ -45,6 +46,7 @@ const updateNight = mountNight(document.getElementById("dimmer")!);
 mountSettings(document.getElementById("settings")!);
 const learn = mountLearn(document.getElementById("learn")!);
 const home = mountHome(document.getElementById("home")!, toast);
+const clips = mountClips(document.getElementById("clips")!, document.getElementById("rec") as HTMLButtonElement, toast);
 const fuel = mountFuel(document.getElementById("fuel")!, toast);
 const service = mountService(document.getElementById("service")!, toast);
 loadSettings();
@@ -60,6 +62,7 @@ const views: Record<string, { el: HTMLElement; onShow?: () => void }> = {
   health: { el: document.getElementById("health")!, onShow: health.show },
   settings: { el: document.getElementById("settings")!, onShow: loadSettings },
   learn: { el: document.getElementById("learn")!, onShow: learn.show },
+  clips: { el: document.getElementById("clips")!, onShow: clips.show },
   fuel: { el: document.getElementById("fuel")!, onShow: fuel.show },
   service: { el: document.getElementById("service")!, onShow: service.show },
 };
@@ -83,18 +86,89 @@ async function onSnap(s: Snapshot) {
   forceNight(!!s.sim?.night);
   updateNight(s.gps);
   home.update(s);
+  clips.update(s);
   if (!debug.hidden) debug.textContent = JSON.stringify(s, null, 1);
   const now = performance.now();
   if (now - lastGps > 200) { lastGps = now; (await updateMapP)(s.gps, s.nav); }
 }
 
+// Connection to dashd. The iPad may open the dash before the Pi's WiFi is up, sleep with the
+// socket open, or walk out of range, so: reconnect every second, give up on a socket that has
+// gone quiet, retry at once when the app comes back to the front, and show a "Waiting for the
+// truck" screen after a few seconds without data.
+const waiting = document.getElementById("waiting")!;
+const waitingDetail = waiting.querySelector<HTMLElement>(".waiting-detail")!;
+const RETRY_MS = 1000;
+const QUIET_MS = 4000;       // no snapshot for this long = dead socket (dashd pushes 20 a second)
+const WAITING_AFTER_MS = 3000;
+let ws: WebSocket | null = null;
+let gotData = false;         // any snapshot since this page loaded
+let failedBeforeData = false; // tried and failed before the first snapshot: the page booted offline
+let lastMsg = 0;
+let downSince = performance.now();
+let retryTimer: number | undefined;
+
+function setDown() {
+  if (!downSince) downSince = performance.now();
+  conn.textContent = "reconnecting"; conn.className = "";
+}
+
 function connect() {
+  clearTimeout(retryTimer);
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = () => { conn.textContent = "live"; conn.className = "ok"; };
-  ws.onmessage = (e) => onSnap(JSON.parse(e.data));
-  ws.onclose = () => { conn.textContent = "reconnecting"; conn.className = ""; setTimeout(connect, 1000); };
+  const sock = new WebSocket(`${proto}://${location.host}/ws`);
+  ws = sock;
+  sock.onopen = () => { conn.textContent = "live"; conn.className = "ok"; lastMsg = performance.now(); };
+  sock.onmessage = (e) => {
+    if (!gotData && failedBeforeData) {
+      // The page started while the Pi was unreachable, so settings and the map never loaded.
+      // Now that it's here, start over once (the service worker made the offline start possible).
+      location.reload();
+      return;
+    }
+    gotData = true;
+    lastMsg = performance.now();
+    downSince = 0;
+    waiting.hidden = true;
+    onSnap(JSON.parse(e.data));
+  };
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    ws = null;
+    if (!gotData) failedBeforeData = true;
+    setDown();
+    retryTimer = window.setTimeout(connect, RETRY_MS);
+  };
+}
+
+function watchdog() {
+  const now = performance.now();
+  if (ws?.readyState === WebSocket.OPEN && now - lastMsg > QUIET_MS) ws.close(); // onclose reconnects
+  if (downSince && now - downSince > WAITING_AFTER_MS) {
+    waiting.hidden = false;
+    waitingDetail.textContent = `Looking for ${location.host}` + (navigator.onLine ? "" : " (no WiFi)");
+  }
+}
+
+function wake() {
+  // Back from the background or WiFi changed: don't wait for the retry timer.
+  if (document.visibilityState !== "visible") return;
+  if (ws?.readyState === WebSocket.OPEN && performance.now() - lastMsg > QUIET_MS) ws.close();
+  else connect();
 }
 
 if (new URLSearchParams(location.search).has("mock")) { conn.textContent = "mock data"; mockStream(onSnap); }
-else connect();
+else {
+  connect();
+  setInterval(watchdog, 1000);
+  document.addEventListener("visibilitychange", wake);
+  window.addEventListener("online", wake);
+  window.addEventListener("pageshow", wake);
+}
+
+// Offline start for the home-screen app (see public/sw.js). Not in `just dev`, where it would
+// get in the way of hot reload.
+if (import.meta.env.PROD && "serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/sw.js").catch((e) => console.warn("service worker not registered", e));
+}

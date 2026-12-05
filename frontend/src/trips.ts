@@ -18,6 +18,7 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
     <div class="trips-side">
       <div class="counters"></div>
       <div class="week"></div>
+      <div class="tow-eco" hidden></div>
       <details class="export">
         <summary>Export logbook (CSV, PDF)</summary>
         <div class="export-body">
@@ -41,6 +42,7 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
   const counters = root.querySelector<HTMLElement>(".counters")!;
   const tbody = root.querySelector("tbody")!;
   const empty = root.querySelector<HTMLElement>(".empty")!;
+  const towEco = root.querySelector<HTMLElement>(".tow-eco")!;
   const facts = root.querySelector<HTMLElement>(".trip-facts")!;
   const week = root.querySelector<HTMLElement>(".week")!;
   const mapEl = root.querySelector<HTMLElement>(".trip-map")!;
@@ -84,11 +86,18 @@ export function mountTrips(root: HTMLElement): { show: () => void; update: (s: S
     let trips: TripRecord[] = [];
     try { trips = (await (await fetch("/api/trips")).json()).trips ?? []; } catch { /* mock mode */ }
     empty.hidden = trips.length > 0;
+    // Towing burns far more; keep it out of the everyday figure (last 12 months).
+    try {
+      const e = await (await fetch("/api/trips/economy")).json();
+      towEco.hidden = !e.towing?.drives;
+      towEco.innerHTML = `<span>Towing <b>${num(e.towing.l_per_100km)}</b> L/100km over ${num(e.towing.distance_km, 0)} km</span>` +
+        `<span>Not towing <b>${num(e.solo.l_per_100km)}</b> L/100km</span>`;
+    } catch { towEco.hidden = true; }
     tbody.innerHTML = "";
     for (const t of trips) {
       const tr = document.createElement("tr");
       tr.className = (t.end_ts === null ? "live " : "") + (t.id === selected ? "sel" : "");
-      tr.innerHTML = `<td>${when(t.start_ts)}${t.end_ts === null ? " <i>now</i>" : ""}</td><td>${num(t.distance_km)}</td>` +
+      tr.innerHTML = `<td>${when(t.start_ts)}${t.end_ts === null ? " <i>now</i>" : ""}${t.trailer ? `<small class="towed">towing ${t.trailer.replace(/</g, "&lt;")}</small>` : ""}</td><td>${num(t.distance_km)}</td>` +
         `<td>${dur(t.moving_s + t.idle_s)}</td><td>${num(t.l_per_100km)}</td><td>${num(t.fuel_l)}</td>` +
         `<td>${t.score ? `<span class="score ${grade(t.score.score)}">${t.score.score}</span>` : ""}</td>`;
       tr.onclick = () => select(t.id);

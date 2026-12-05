@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .bus import SignalBus
+from .checkin import CheckIn
+from .dashcam import Dashcam
 from .diag import Diagnostics
 from .geo import dist
 from .nav.service import NavError, NavService
@@ -23,9 +27,11 @@ from .sim.route import Route, list_tracks, track_path
 from .health import HealthRecorder
 from .score import ScoreLog
 from .trips import COUNTERS, TripLog
+from . import tow
 from .upkeep import Upkeep, router as upkeep_router
 
 PUSH_HZ = 20
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # iPad home-screen app manifest
 
 
 def create_app(
@@ -43,12 +49,22 @@ def create_app(
     tap: Tap | None = None,
     scores: ScoreLog | None = None,
     health: HealthRecorder | None = None,
+    checkin: CheckIn | None = None,
+    dashcam: Dashcam | None = None,
+    trailers: tow.Trailers | None = None,
     upkeep: Upkeep | None = None,
 ) -> FastAPI:
     app = FastAPI(title="dashd", lifespan=lifespan)
     settings = settings or Settings(None)
     app.state.profile = profile
     tap = tap or Tap()
+    trailers = trailers or tow.Trailers(None)
+
+    def current_rig() -> dict:
+        """The truck from its vehicle profile, plus the trailer picked in Settings (if any)."""
+        p = app.state.profile
+        return tow.rig(p.dimensions if p is not None else None, trailers.get(settings["trailer"]))
+    app.state.rig = current_rig
     if upkeep is None and trips is not None:
         upkeep = Upkeep(sig, trips.db, settings, apply_cal=False)  # tests: no meter task runs
     app.state.upkeep = upkeep
@@ -70,6 +86,8 @@ def create_app(
                 raise HTTPException(422, str(e))
             if new_profile.abstract:
                 raise HTTPException(422, f"{new_profile.id} is a base for other profiles; pick a specific vehicle")
+        if changes.get("trailer") and trailers.get(str(changes["trailer"])) is None:
+            raise HTTPException(422, "no such trailer")
         try:
             out = mask(settings.update(changes))
         except ValueError as e:
@@ -80,6 +98,44 @@ def create_app(
             if switch is not None:
                 switch(new_profile)
         return out
+
+    # ---- Towing: trailer profiles and the rig routing plans for ----
+
+    def tow_state() -> dict:
+        r = current_rig()
+        p = app.state.profile
+        return {"trailers": trailers.items, "active": settings["trailer"], "rig": r, "describe": tow.describe(r),
+                "truck": p.dimensions if p is not None else {}}
+
+    @app.get("/api/tow")
+    def get_tow():
+        return tow_state()
+
+    @app.post("/api/trailers")
+    def add_trailer(body: dict):
+        try:
+            item = trailers.add(body)
+        except tow.TrailerError as e:
+            raise HTTPException(422, str(e))
+        return {"trailer": item, **tow_state()}
+
+    @app.put("/api/trailers/{trailer_id}")
+    def edit_trailer(trailer_id: str, body: dict):
+        try:
+            item = trailers.update(trailer_id, body)
+        except KeyError:
+            raise HTTPException(404, "no such trailer")
+        except tow.TrailerError as e:
+            raise HTTPException(422, str(e))
+        return {"trailer": item, **tow_state()}
+
+    @app.delete("/api/trailers/{trailer_id}")
+    def delete_trailer(trailer_id: str):
+        if not trailers.remove(trailer_id):
+            raise HTTPException(404, "no such trailer")
+        if settings["trailer"] == trailer_id:
+            settings.update({"trailer": ""})
+        return tow_state()
 
     # ---- Vehicle profiles ----
 
@@ -191,6 +247,10 @@ def create_app(
         out = need_trips().list(limit)
         return {"trips": scores.for_trips(out) if scores else out}
 
+    @app.get("/api/trips/economy")
+    def trips_economy(days: float = 365):
+        return need_trips().economy(time.time() - days * 86400)
+
     @app.get("/api/trips/{trip_id}")
     async def get_trip(trip_id: int):
         t = need_trips().get(trip_id)
@@ -226,6 +286,58 @@ def create_app(
         if name not in COUNTERS:
             raise HTTPException(404, "no such counter")
         need_trips().reset_counter(name)
+        return {"ok": True}
+
+    # Remote check-in: a small status for the phone page (checkin.html), and the ntfy test.
+    checkin = checkin or CheckIn(sig, trips, settings)
+    app.state.checkin = checkin
+
+    @app.get("/api/checkin")
+    def checkin_status():
+        return checkin.status()
+
+    @app.post("/api/checkin/test")
+    async def checkin_test():
+        return await checkin.test()
+
+    # Dashcam: status, clip list, play/download (Range requests, so the iPad can seek), keep, delete.
+    def need_dashcam() -> Dashcam:
+        if dashcam is None:
+            raise HTTPException(503, "no dashcam on this dash")
+        return dashcam
+
+    @app.get("/api/dashcam")
+    def dashcam_status():
+        if dashcam is None:
+            return {"enabled": False, "recording": False, "summary": "No dashcam on this dash."}
+        return dashcam.status()
+
+    @app.get("/api/dashcam/clips")
+    def dashcam_clips():
+        return need_dashcam().clips()
+
+    @app.get("/api/dashcam/clips/{kind}/{name}")
+    def dashcam_clip(kind: str, name: str, download: bool = False):
+        p = need_dashcam().clip_path(kind, name)
+        if p is None:
+            raise HTTPException(404, "no such clip")
+        return FileResponse(p, media_type="video/mp4", filename=name if download else None,
+                            content_disposition_type="attachment" if download else "inline")
+
+    @app.post("/api/dashcam/save")
+    def dashcam_save():
+        return need_dashcam().save("manual")
+
+    @app.post("/api/dashcam/clips/loop/{name}/keep")
+    def dashcam_keep(name: str):
+        if not need_dashcam().keep_loop_clip(name):
+            raise HTTPException(404, "no such clip")
+        return {"ok": True}
+
+    @app.delete("/api/dashcam/clips/{kind}/{name}")
+    def dashcam_delete(kind: str, name: str):
+        if not need_dashcam().delete(kind, name):
+            raise HTTPException(404, "no such clip, or it's still recording")
         return {"ok": True}
 
     @app.get("/glassdash-ca.crt")
@@ -353,7 +465,10 @@ def create_app(
     @app.get("/api/nav/route")
     def nav_route():
         n = need_nav()
-        return {"route_id": n.route_id if n.nav else None, "points": n.route_points()}
+        r = n.nav.route if n.nav else None
+        return {"route_id": n.route_id if n.nav else None, "points": n.route_points(),
+                "profile": r.profile.as_dict() if r is not None and r.profile is not None else None,
+                "rig": tow.describe(r.rig) if r is not None and r.rig else None}
 
     @app.get("/api/nav/steps")
     def nav_steps():
@@ -371,7 +486,7 @@ def create_app(
         except (WebSocketDisconnect, RuntimeError):
             pass
 
-    # Offline map files (see `just map-bc` / `just map-assets`). Served with HTTP Range
+    # Offline map files (see `just map` / `just map-assets`). Served with HTTP Range
     # support, which the PMTiles reader needs.
     if map_dir is not None:
         for sub, route in (("maps", "/tiles"), ("map-assets", "/map-assets")):

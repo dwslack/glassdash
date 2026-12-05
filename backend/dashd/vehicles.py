@@ -44,11 +44,13 @@ class Profile:
     bus: dict | None
     chain: list[str] = field(default_factory=list)  # this profile and the ones it extends, nearest first
     abstract: bool = False
+    dimensions: dict = field(default_factory=dict)  # size and weight for truck-aware routing (may be empty)
 
     def summary(self) -> dict:
         """What the UI needs: names, gauge ranges, and which signals exist and who verified them."""
         return {
             "id": self.id, "name": self.name, "vehicle": self.vehicle, "gauges": self.gauges, "chain": self.chain,
+            "dimensions": self.dimensions,
             "signals": {p.name: {"unit": p.unit, "verified": p.verified} for p in self.pids},
             "body": {"bus": self.bus, "frames": {f.name: {"signals": sorted(f.signals), "verified": f.verified}
                                                  for f in self.frames}},
@@ -93,7 +95,7 @@ def _merged(pid: str, root: Path, seen: tuple[str, ...] = ()) -> tuple[dict, lis
         raise ProfileError(f"{pid}: extends loop: {' -> '.join(seen + (pid,))}")
     raw = _read(pid, root)
     if "extends" not in raw:
-        base, chain = {"vehicle": {}, "gauges": {}, "pids": {}, "body": {"frames": {}}}, []
+        base, chain = {"vehicle": {}, "gauges": {}, "dimensions": {}, "pids": {}, "body": {"frames": {}}}, []
     else:
         base, chain = _merged(raw["extends"], root, seen + (pid,))
     out = copy.deepcopy(base)
@@ -101,6 +103,7 @@ def _merged(pid: str, root: Path, seen: tuple[str, ...] = ()) -> tuple[dict, lis
     out["abstract"] = raw.get("abstract", False)
     out["vehicle"].update(raw.get("vehicle", {}))
     out["gauges"].update(raw.get("gauges", {}))
+    out["dimensions"].update(raw.get("dimensions", {}))
     for k, v in raw.get("pids", {}).items():
         out["pids"].pop(k, None) if v is None else out["pids"].__setitem__(k, v)
     body = raw.get("body", {})
@@ -141,7 +144,7 @@ def load_profile(pid: str = DEFAULT_VEHICLE, root: Path = VEHICLES_DIR) -> Profi
     g = {**GAUGE_DEFAULTS, **m["gauges"]}
     if not g["shift_rpm"] <= g["redline_rpm"] <= g["rpm_max"]:
         raise ProfileError(f"{pid}: gauges: need shift_rpm <= redline_rpm <= rpm_max")
-    return Profile(pid, m["name"], m["vehicle"], g, pids, frames, bus, chain, m["abstract"])
+    return Profile(pid, m["name"], m["vehicle"], g, pids, frames, bus, chain, m["abstract"], dict(m["dimensions"]))
 
 
 def list_profiles(root: Path = VEHICLES_DIR, include_abstract: bool = False) -> list[dict]:

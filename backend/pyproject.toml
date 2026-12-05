@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
   "python-can>=4.3",
   "fastapi>=0.110",
+  "starlette>=0.39",  # FileResponse with HTTP Range: the iPad needs it to play dashcam clips
   "uvicorn[standard]>=0.29",
   "pyyaml>=6",
   "jsonschema>=4.18",  # checks vehicle profiles against vehicles/schema.json

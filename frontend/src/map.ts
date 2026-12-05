@@ -32,7 +32,7 @@ export async function mountMap(container: HTMLElement, note: HTMLElement, toggle
     toggle.textContent = kind === "satellite" ? "Map" : "Satellite";
     note.textContent =
       kind === "satellite" && satErrors > 3 ? "Satellite needs internet. No connection to the imagery server." :
-      kind === "street" && !bm.hasStreet ? "No offline map installed yet (just map-bc). Showing the route only." : "";
+      kind === "street" && !bm.hasStreet ? "No offline map installed yet (just map bc). Showing the route only." : "";
   };
   toggle.onclick = () => { saveSettings({ basemap: settings.basemap === "satellite" ? "street" : "satellite" }); };
   onSettings(render);

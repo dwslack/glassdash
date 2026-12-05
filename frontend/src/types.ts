@@ -20,7 +20,7 @@ export interface ScoreSummary {
   drives: number; distance_km: number; score: number | null; harsh_brakes: number; harsh_accels: number; idle_s: number; long_idles: number;
 }
 export interface TripRecord extends TripTotals {
-  id: number; start_ts: number; end_ts: number | null; max_speed: number; track?: [number, number][];
+  id: number; start_ts: number; end_ts: number | null; max_speed: number; track?: [number, number][]; trailer?: string;
   score?: TripScore | null; // only once the drive has ended
 }
 
@@ -32,6 +32,7 @@ export interface Snapshot {
   nav?: NavState | null;
   sim?: { scenario: string; key_off: boolean; night: boolean } | null; // only when dashd runs the simulator
   health?: { drifting: { id: string; text: string }[] } | null; // early warnings from the health trends
+  dashcam?: { on: boolean; recording: boolean; saved_ts: number | null } | null;
 }
 
 export interface NavState {
@@ -45,7 +46,11 @@ export interface NavState {
   remaining_m: number; remaining_s: number; eta_ts: number; off_m: number;
   speak: { id: number; text: string };
   route_id: number; rerouting: boolean; error: string;
+  towing?: boolean;
+  grade?: { now: number | null; hill: (Hill & { in_m: number; left_m: number }) | null } | null;
 }
+
+export interface Hill { kind: "descent" | "climb"; start_m: number; end_m: number; length_m: number; change_m: number; avg_pct: number; max_pct: number; }
 
 export interface Body {
   door_driver?: boolean; door_passenger?: boolean; door_rear_left?: boolean; door_rear_right?: boolean;

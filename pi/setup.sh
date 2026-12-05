@@ -9,7 +9,7 @@
 #
 # Run it from the copy of the repo you rsynced to the Pi (see docs/pi-setup.md). It is safe to
 # re-run: each step checks what's there first. What it does:
-#   1. apt packages (python, node, can-utils, gpsd, chrony, mkcert)
+#   1. apt packages (python, node, can-utils, gpsd, chrony, mkcert, ffmpeg + camera tools for the dashcam)
 #   2. /boot/firmware/config.txt: SPI + both MCP2515 channels of the Waveshare 2-CH CAN HAT+,
 #      and full USB current (the 12 V buck has no USB-PD)
 #   3. udev names pinned to the SPI chip select: hscan = HAT CAN_0 (OBD HS-CAN), swcan = HAT CAN_1 (GMLAN)
@@ -62,7 +62,10 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -y -q --no-install-recommends \
   python3 python3-venv python3-dev build-essential git rsync curl jq \
-  nodejs npm can-utils iproute2 gpsd gpsd-clients chrony mkcert libnss3-tools avahi-daemon network-manager
+  nodejs npm can-utils iproute2 gpsd gpsd-clients chrony mkcert libnss3-tools avahi-daemon network-manager ffmpeg
+# Camera tools for the optional dashcam (docs/dashcam.md); without a camera fitted they do nothing.
+apt-get install -y -q --no-install-recommends rpicam-apps-lite \
+  || warn "couldn't install rpicam-apps-lite: the dashcam won't work (everything else does)"
 
 # ---------------------------------------------------------------------------------------------
 step "2/8 boot config (CAN HAT + USB power)"
@@ -120,6 +123,9 @@ udevadm control --reload-rules
 # ---------------------------------------------------------------------------------------------
 step "4/8 app in $APP, data in $DATA"
 id glassdash >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin glassdash
+usermod -aG video glassdash   # the camera, for the dashcam
+# A USB drive for dashcam clips, if one is mounted (docs/dashcam.md): make it the dash's to write.
+if mountpoint -q /mnt/dashcam; then chown glassdash:glassdash /mnt/dashcam; fi
 install -d -o glassdash -g glassdash -m 755 "$DATA"
 if [ "$SRC" != "$APP" ]; then
   rsync -a --delete --exclude /.git/ --exclude /.venv/ --exclude /data/ --exclude /frontend/node_modules/ \
@@ -150,13 +156,15 @@ fi
 # repo copy has them; never overwrite settings, saved places or trips already on the Pi.
 if [ -d "$SRC/data" ]; then
   rsync -a --exclude tls/ --exclude 'trips*.db*' --exclude settings.json --exclude favorites.json \
-    --exclude 'nav/*.osm.pbf' "$SRC/data/" "$DATA/"
+    --exclude 'nav/*.osm.pbf' --exclude nav/osm/ "$SRC/data/" "$DATA/"
+  # offline.pmtiles (any list of regions, `just map bc ab`) replaces the old BC-only bc.pmtiles
+  [ -f "$DATA/maps/offline.pmtiles" ] && rm -f "$DATA/maps/bc.pmtiles" "$SRC/data/maps/bc.pmtiles"
   for f in settings.json favorites.json; do
     [ -f "$SRC/data/$f" ] && [ ! -f "$DATA/$f" ] && cp "$SRC/data/$f" "$DATA/$f"
   done
 fi
 chown -R glassdash:glassdash "$DATA"
-[ -f "$DATA/maps/bc.pmtiles" ] || warn "no $DATA/maps/bc.pmtiles: the map will show only the route (see docs/pi-setup.md)"
+[ -f "$DATA/maps/offline.pmtiles" ] || [ -f "$DATA/maps/bc.pmtiles" ] || warn "no $DATA/maps/offline.pmtiles: the map will show only the route (see docs/pi-setup.md)"
 [ -f "$DATA/nav/tiles.tar" ] || warn "no $DATA/nav/tiles.tar: Navigate will say routing data is missing"
 
 # ---------------------------------------------------------------------------------------------
@@ -240,7 +248,7 @@ fi
 
 # ---------------------------------------------------------------------------------------------
 step "8/8 services"
-install -m 755 "$APP/pi/bin/glassdash-can-up" "$APP/pi/bin/glassdash-wifi" "$APP/pi/bin/glassdash-powerwatch" "$APP/pi/bin/glassdash-mode" /usr/local/bin/
+install -m 755 "$APP/pi/bin/glassdash-can-up" "$APP/pi/bin/glassdash-wifi" "$APP/pi/bin/glassdash-powerwatch" "$APP/pi/bin/glassdash-mode" "$APP/pi/bin/glassdash-remote" /usr/local/bin/
 install -m 755 "$APP/pi/selfcheck.sh" /usr/local/bin/glassdash-selfcheck
 install -m 644 "$APP"/pi/systemd/*.service /etc/systemd/system/
 systemctl daemon-reload
