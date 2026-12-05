@@ -22,6 +22,7 @@ from .sim import scenarios
 from .sim.route import Route, list_tracks, track_path
 from .trips import COUNTERS, TripLog
 from . import tow
+from .upkeep import Upkeep, router as upkeep_router
 
 PUSH_HZ = 20
 
@@ -40,6 +41,7 @@ def create_app(
     profile: Profile | None = None,
     tap: Tap | None = None,
     trailers: tow.Trailers | None = None,
+    upkeep: Upkeep | None = None,
 ) -> FastAPI:
     app = FastAPI(title="dashd", lifespan=lifespan)
     settings = settings or Settings(None)
@@ -52,6 +54,12 @@ def create_app(
         p = app.state.profile
         return tow.rig(p.dimensions if p is not None else None, trailers.get(settings["trailer"]))
     app.state.rig = current_rig
+    if upkeep is None and trips is not None:
+        upkeep = Upkeep(sig, trips.db, settings, apply_cal=False)  # tests: no meter task runs
+    app.state.upkeep = upkeep
+    # Fill-ups, maintenance, trip tags and logbook export (upkeep.py)
+    app.include_router(upkeep_router(lambda: app.state.upkeep,
+                                     lambda: app.state.profile.name if app.state.profile else ""))
 
     @app.get("/api/settings")
     def get_settings():

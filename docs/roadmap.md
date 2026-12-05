@@ -7,6 +7,7 @@ Hardware and install items (cranking dips, ignition sense wiring) are tracked he
 ## 1. Make what exists trustworthy
 
 ### 1.1 Calibrate fuel economy from fill-ups
+**Built** (PR #13): see README, "How trips work", "Odometer, engine hours and service" and "Logbook export".
 Fuel used comes from MAF at a stoichiometric mix, so it reads low under load. Today the only fix is a manual calibration factor in Settings.
 - Add a fill-up log: litres pumped, price (optional), and whether the tank was filled to full. Odometer and dash-logged litres are recorded automatically.
 - Compute the calibration factor from full-to-full fills and apply it automatically, with a rolling average over the last few fills. Keep the manual override.
@@ -50,11 +51,13 @@ A Tow view already existed (trans temp first, auto-switch when the trans heats).
 - Health page with the trends and a short list of what's drifting.
 
 ### 2.3 Maintenance tracker
+**Built** (PR #13): see README, "How trips work", "Odometer, engine hours and service" and "Logbook export".
 - Service items with distance, engine hours and time intervals: oil, trans fluid, front and rear diff, transfer case, coolant, tire rotation, air filter.
 - Driven by the logged odometer and engine hours. Standard OBD doesn't report the odometer on a 2011 truck, so start from a one-time entry unless a GM Mode 22 PID turns up.
 - Due-soon reminders on the Home page; log each service with date, distance and notes.
 
 ### 2.4 Trip log export
+**Built** (PR #13): see README, "How trips work", "Odometer, engine hours and service" and "Logbook export".
 - Export trips as CSV and PDF for a date range.
 - Business mileage logbook format: date, start and end location, purpose, distance, odometer start and end. Tag each trip business or personal.
 - Locations come from offline reverse geocoding of start and end points.
