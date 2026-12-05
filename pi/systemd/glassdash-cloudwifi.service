@@ -1,0 +1,11 @@
+[Unit]
+Description=glassdash: join home WiFi after key-off so the cloud sync can upload
+After=glassdash-can.service NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/bin/glassdash-cloudwifi
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

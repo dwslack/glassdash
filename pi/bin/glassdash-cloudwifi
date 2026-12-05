@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# In the truck the Pi's WiFi is the iPad's hotspot, so it can't also be on your home WiFi.
+# This watches the truck bus like glassdash-powerwatch does. Once the engine has been off for
+# CLOUD_WIFI_AFTER_S (default 30 s), it tries each saved WiFi whose name is in
+# GLASSDASH_CLOUD_SSIDS. If one connects, dashd's cloud sync sees it and uploads during the minutes
+# before key-off shutdown. If the engine starts again, the hotspot comes straight back for the iPad.
+#
+# Only acts when the hotspot is the Pi's chosen mode (glassdash-wifi hotspot) and only after it has
+# seen the truck talk since boot, so on the bench it never touches the WiFi.
+# Enabled by `sudo glassdash-cloud setup`, disabled by `sudo glassdash-cloud off`.
+set -uo pipefail
+
+AP=glassdash-ap
+HS_IF=hscan
+CLOUD_WIFI_AFTER_S=30
+# shellcheck disable=SC1091
+[ -f /etc/glassdash/can.env ] && . /etc/glassdash/can.env
+ENV=/etc/glassdash/cloud.env
+
+setting() { sed -n "s/^$1=//p" "$ENV" 2>/dev/null | tr -d '"' | tail -1; }
+v=$(setting CLOUD_WIFI_AFTER_S); [ -n "$v" ] && CLOUD_WIFI_AFTER_S=$v
+rx() { cat "/sys/class/net/$HS_IF/statistics/rx_packets" 2>/dev/null || echo 0; }
+hotspot_mode() { [ "$(nmcli -g connection.autoconnect connection show "$AP" 2>/dev/null)" = yes ]; }
+on_hotspot() { nmcli -t -f NAME connection show --active 2>/dev/null | grep -qx "$AP"; }
+
+home_profiles() {  # saved WiFi connections whose SSID is in the sync list, in list order
+  local want name type ssid
+  IFS=',' read -r -a want <<<"$(setting GLASSDASH_CLOUD_SSIDS)"
+  for w in "${want[@]}"; do
+    w="$(echo "$w" | sed 's/^ *//; s/ *$//')"
+    [ -n "$w" ] && [ "$w" != "*" ] || continue
+    while IFS=: read -r name type; do
+      [ "$type" = 802-11-wireless ] && [ "$name" != "$AP" ] || continue
+      ssid="$(nmcli -g 802-11-wireless.ssid connection show "$name" 2>/dev/null)"
+      [ "$ssid" = "$w" ] && echo "$name"
+    done < <(nmcli -t -f NAME,TYPE connection show 2>/dev/null)
+  done
+}
+
+armed=0 quiet=0 tried=0 switched=0
+last=$(rx)
+while sleep 5; do
+  now=$(rx)
+  if [ "$now" != "$last" ]; then  # engine on (or at least the truck awake)
+    last=$now armed=1 quiet=0 tried=0
+    if [ $switched = 1 ] && hotspot_mode && ! on_hotspot; then
+      echo "truck awake again: back to the hotspot for the iPad"
+      nmcli connection up "$AP" >/dev/null 2>&1 || echo "couldn't bring the hotspot back up"
+    fi
+    switched=0
+    continue
+  fi
+  [ $armed = 1 ] || continue
+  quiet=$((quiet + 5))
+  [ $tried = 0 ] && [ $quiet -ge "$CLOUD_WIFI_AFTER_S" ] && hotspot_mode && on_hotspot || continue
+  tried=1
+  mapfile -t profiles < <(home_profiles)
+  [ ${#profiles[@]} -gt 0 ] || { echo "engine off, but no saved WiFi matches GLASSDASH_CLOUD_SSIDS"; continue; }
+  for p in "${profiles[@]}"; do
+    echo "engine off ${quiet}s: trying WiFi '$p' for cloud sync"
+    if nmcli --wait 20 connection up "$p" >/dev/null 2>&1; then
+      echo "on '$p': dashd will sync"
+      switched=1
+      break
+    fi
+  done
+  if [ $switched = 0 ]; then
+    echo "no sync WiFi in range: back to the hotspot"
+    nmcli connection up "$AP" >/dev/null 2>&1 || true
+  fi
+done

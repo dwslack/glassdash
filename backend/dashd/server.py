@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .bus import SignalBus
 from .checkin import CheckIn
+from .cloud import CloudSync
 from .dashcam import Dashcam
 from .diag import Diagnostics
 from .geo import dist
@@ -53,6 +54,7 @@ def create_app(
     dashcam: Dashcam | None = None,
     trailers: tow.Trailers | None = None,
     upkeep: Upkeep | None = None,
+    cloud: CloudSync | None = None,
 ) -> FastAPI:
     app = FastAPI(title="dashd", lifespan=lifespan)
     settings = settings or Settings(None)
@@ -329,6 +331,21 @@ def create_app(
     @app.post("/api/checkin/test")
     async def checkin_test():
         return await checkin.test()
+
+    # Cloud sync (cloud.py): status, and "Sync now" (ignores the WiFi list, for the bench).
+    app.state.cloud = cloud
+
+    @app.get("/api/cloud")
+    def cloud_status():
+        if app.state.cloud is None:
+            return {"enabled": False, "missing": ["cloud sync isn't running"]}
+        return app.state.cloud.status()
+
+    @app.post("/api/cloud/sync")
+    async def cloud_sync():
+        if app.state.cloud is None:
+            return {"ok": False, "error": "cloud sync isn't running"}
+        return await app.state.cloud.sync(force=True)
 
     # Dashcam: status, clip list, play/download (Range requests, so the iPad can seek), keep, delete.
     def need_dashcam() -> Dashcam:
