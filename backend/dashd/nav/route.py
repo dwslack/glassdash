@@ -120,6 +120,13 @@ class NavRoute:
         frac = (s.end_m - d) / s.length if s.length > 0 else 0.0
         return max(0.0, frac) * s.duration + sum(x.duration for x in self.steps[i + 1:])
 
+    def step_list(self) -> list[dict]:
+        """Every maneuver on the route, for the directions list. at_m is where it happens along the route."""
+        return [{"i": i, "type": s.type, "modifier": s.modifier, "exit": s.exit, "exit_number": s.exit_number,
+                 "instruction": s.instruction, "name": s.name, "ref": s.ref,
+                 "at_m": round(s.start_m), "length_m": round(s.length)}
+                for i, s in enumerate(self.steps)]
+
     def segment_speeds(self, floor: float = 15.0, cap: float = 110.0) -> list[float]:
         """km/h for each point-to-point segment, from each step's length and time. Used by the sim."""
         speeds = [floor] * (len(self.points) - 1)

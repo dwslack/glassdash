@@ -6,6 +6,7 @@ import type { Fix, Hill, NavState } from "./types";
 // Turn-by-turn navigation: destination search, next-turn banner, lane arrows, ETA bar and spoken prompts.
 // Routing and timing of prompts happen in dashd; this only shows and speaks what it sends.
 
+interface NavStep { i: number; type: string; modifier: string; exit: number | null; exit_number: string; instruction: string; name: string; at_m: number; length_m: number; }
 interface Place { name: string; city: string; kind: string; lat: number; lon: number; distance_m: number | null; note?: string; id?: string; }
 
 const ANGLE: Record<string, number> = {
@@ -68,8 +69,9 @@ export function mountNav(
     </div>
     <div id="nav-banner" hidden></div>
     <div id="nav-elev" hidden><svg preserveAspectRatio="none"></svg><span class="lbl"></span></div>
+    <div id="nav-steps" hidden><button class="head"><span class="title">Directions</span><span class="count"></span><span class="chev"></span></button><ol></ol></div>
     <div id="nav-bar" hidden><span class="eta"></span><span class="left"></span>
-      <button class="mute" title="Voice prompts">Voice on</button><button class="end">End</button></div>`);
+      <button class="list" title="All the turns">Steps</button><button class="mute" title="Voice prompts">Voice on</button><button class="end">End</button></div>`);
   const panel = wrap.querySelector<HTMLElement>("#nav-panel")!;
   const input = wrap.querySelector<HTMLInputElement>("#nav-q")!;
   const msg = wrap.querySelector<HTMLElement>("#nav-msg")!;
@@ -82,6 +84,13 @@ export function mountNav(
   const elev = wrap.querySelector<HTMLElement>("#nav-elev")!;
   const elevSvg = elev.querySelector<SVGSVGElement>("svg")!;
   let profile: { points: [number, number][]; hills: Hill[] } | null = null;
+  const stepsEl = wrap.querySelector<HTMLElement>("#nav-steps")!;
+  const stepsList = stepsEl.querySelector("ol")!;
+  const STEPS_KEY = "glassdash.directions.expanded"; // per screen: the iPad and the Pi each remember their own
+  let expanded = localStorage.getItem(STEPS_KEY) === "1";
+  const listBtn = bar.querySelector<HTMLButtonElement>(".list")!;
+  let steps: NavStep[] = [];
+  let lastNav: NavState | null = null;
   let muted = false;
   let routeId: number | null = null;
   let lastSpeak: number | null = null;
@@ -203,16 +212,45 @@ export function mountNav(
     muteBtn.classList.toggle("off", muted);
     if (muted && "speechSynthesis" in window) speechSynthesis.cancel();
   };
+  // Step list: every turn still ahead, with the distance to it from where the truck is now.
+  // Directions panel: always on screen while navigating. Collapsed it shows the next two turns;
+  // expanded, every turn still ahead. Tap its header (or Steps, or the turn banner) to switch.
+  const setExpanded = (on: boolean) => {
+    expanded = on;
+    localStorage.setItem(STEPS_KEY, on ? "1" : "0");
+    stepsEl.classList.toggle("expanded", on);
+    listBtn.classList.toggle("on", on);
+    if (lastNav) renderSteps(lastNav);
+  };
+  setExpanded(expanded);
+  stepsEl.querySelector<HTMLButtonElement>(".head")!.onclick = () => setExpanded(!expanded);
+  listBtn.onclick = () => setExpanded(!expanded);
+  banner.onclick = () => setExpanded(!expanded);
+  function renderSteps(nav: NavState) {
+    const all = steps.filter((s) => s.i > nav.step);
+    const ahead = expanded ? all : all.slice(0, 2);
+    stepsEl.querySelector(".count")!.textContent = all.length ? `${all.length} turn${all.length === 1 ? "" : "s"} · ${fmtDist(nav.remaining_m)}` : "";
+    stepsEl.querySelector(".chev")!.textContent = expanded ? "▾ Less" : all.length > 2 ? "▸ All" : "";
+    stepsList.innerHTML = ahead.length ? ahead.map((s, k) =>
+      `<li class="${k === 0 ? "next" : ""}"><span class="icon">${arrowSvg(s.type, s.modifier, s.exit, 30)}</span>` +
+      `<span class="what">${s.exit_number ? `<span class="exitno">Exit ${esc(s.exit_number)}</span>` : ""}${esc(s.instruction || s.name)}</span>` +
+      `<em>${fmtDist(Math.max(0, s.at_m - nav.done_m))}</em></li>`).join("")
+      : `<li class="none">No more turns.</li>`;
+  }
+
   bar.querySelector<HTMLButtonElement>(".end")!.onclick = () => fetch("/api/nav", { method: "DELETE" });
 
   async function loadRoute(id: number | null) {
     routeId = id;
     let coords: [number, number][] = [];
     profile = null;
+    steps = [];
     if (id != null) {
-      const r = await (await fetch("/api/nav/route")).json();
+      const [r, st] = await Promise.all([(await fetch("/api/nav/route")).json(), fetch("/api/nav/steps").then((x) => x.json()).catch(() => ({}))]);
       coords = (r.points ?? []).map(([lat, lon]: [number, number]) => [lon, lat]);
       if (r.profile?.points?.length > 1) profile = r.profile;
+      steps = st.steps ?? [];
+      if (lastNav) renderSteps(lastNav);
     }
     drawProfile();
     const data = { type: "Feature" as const, properties: {}, geometry: { type: "LineString" as const, coordinates: coords } };
@@ -260,7 +298,10 @@ export function mountNav(
       elevSvg.querySelector(".here")?.setAttribute("x1", String(here));
       elevSvg.querySelector(".here")?.setAttribute("x2", String(here));
     }
+    lastNav = nav ?? null;
+    stepsEl.hidden = !nav || !steps.length;
     if (!nav) { lastSpeak = null; return; }
+    renderSteps(nav);
 
     if (lastSpeak === null) lastSpeak = nav.speak.id; // joining mid-route: don't replay the last prompt
     else if (nav.speak.id !== lastSpeak) { lastSpeak = nav.speak.id; say(nav.speak.text); }

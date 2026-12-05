@@ -13,12 +13,16 @@ def test_defaults_and_persist(tmp_path):
     s.update({"tank_l": 129, "night": "on"})
     again = Settings(tmp_path / "s.json")
     assert again["tank_l"] == 129 and again["night"] == "on"
+    assert again["map_view"] == "north" and again["map_view_nav"] == "3d"
+    s.update({"map_view": "heading"})
+    assert Settings(tmp_path / "s.json")["map_view"] == "heading"
 
 
 @pytest.mark.parametrize("bad", [{"nope": 1}, {"tank_l": 5}, {"tank_l": "big"}, {"night": "dusk"}, {"alert_sound": 1},
                                  {"dash_views": []}, {"dash_views": {"nope": {"hero": "speed", "tiles": []}}},
                                  {"dash_views": {"tow": {"hero": "speed"}}}, {"dash_views": {"tow": {"hero": "x" * 40, "tiles": []}}},
-                                 {"dash_views": {"tow": {"hero": "speed", "tiles": ["a"] * 17}}}, {"auto_tow_view": "yes"}])
+                                 {"dash_views": {"tow": {"hero": "speed", "tiles": ["a"] * 17}}}, {"auto_tow_view": "yes"},
+                                 {"map_view": "south"}, {"map_view_nav": "up"}])
 def test_rejects_bad_values(tmp_path, bad):
     with pytest.raises(ValueError):
         Settings(tmp_path / "s.json").update(bad)
