@@ -14,7 +14,7 @@ One script, `pi/setup.sh`, does the install; `glassdash-selfcheck` tells you wha
 - VK-162 USB GPS (u-blox 7) or similar
 - 64 GB high-endurance microSD card
 - On the bench: a USB-C supply that can do 5 A (or your 12 V buck on a bench supply), and Ethernet if you can, so you can stay connected over SSH when the WiFi turns into a hotspot
-- On the Mac: the repo, and ideally the offline map and nav data already built (`just map-bc`, `just map-assets`, `just nav-data`; see the README)
+- On the Mac: the repo, and ideally the offline map and nav data already built (`just map bc`, `just map-assets`, `just nav-data bc`, or a list of regions like `bc ab`; see the README)
 
 ## 1. Flash the card (Mac, Raspberry Pi Imager)
 
@@ -180,7 +180,7 @@ ssh -t pi@glassdash.local 'sudo glassdash-mode real'         # back to the truck
 ssh pi@glassdash.local glassdash-mode                        # which one is on
 ```
 
-Once the sim is running, the **Home** tab (https://glassdash.local:8000/#home) has Test scenarios that switch live with no restart: normal, towing, overheat, not charging, low oil pressure, parked (key off) and night, plus a route picker.
+Once the sim is running, the **Home** tab (https://glassdash.local:8000/#home) has Test scenarios that switch live with no restart: normal, towing, overheat, not charging, low oil pressure, parked (key off), night, trans running hot, misfire, bank 2 lean, weak battery and hard braking, plus a route picker.
 
 Sim drives go to `trips-sim.db`, so they never mix with real trips. **Switch back to `real` before the truck install**: the self-check's CAN and GPS lines only mean anything in real mode.
 
@@ -191,7 +191,7 @@ Safari only lets the page use the microphone over HTTPS, so the iPad has to trus
 1. Safari: open **https://glassdash.local:8000/glassdash-ca.crt**. Safari warns the site isn't trusted (that's what we're fixing): Show Details > visit this website, then **Allow** the profile download.
 2. Settings > General > **VPN & Device Management**: tap the downloaded profile, **Install**.
 3. Settings > General > About > **Certificate Trust Settings**: turn on full trust for the **mkcert** certificate.
-4. Open **https://glassdash.local:8000**. No warning this time. Share > **Add to Home Screen** for a full-screen dash.
+4. Open **https://glassdash.local:8000**. No warning this time. To make it a full-screen app, see 7b once the hotspot is on.
 
 This CA is separate from the one on your Mac (`just https-cert`), so the iPad ends up with two mkcert profiles. That's fine. If you ever re-flash the Pi, it makes a new CA and you repeat these steps.
 
@@ -213,6 +213,24 @@ sudo glassdash-wifi home
 ```
 
 Online extras (Satellite, Street photos, the Claude part of the voice assistant, and the iPad's own speech recognition) need the Pi to have internet. The hotspot shares any uplink the Pi has, so a phone tethered by USB or an LTE dongle makes them work in the truck.
+
+## 7b. iPad: the dash as a full-screen app (once)
+
+Add the dash to the Home Screen and it opens like an app: full screen, no Safari bars, landscape. It also keeps a copy of itself on the iPad, so if you open it before the Pi has booted you get a **Waiting for the truck** screen that turns into the dash by itself when the Pi's WiFi comes up. If the WiFi drops mid-drive (or the iPad sleeps), it reconnects on its own, usually within a second or two.
+
+Do this **on the truck hotspot** (section 7), not on your home WiFi, because the app remembers the exact address you added it from:
+
+1. Certificate first: section 6 must be done, or the app can't keep its offline copy.
+2. iPad on the GlassDash WiFi. Safari: open **https://glassdash.local:8000**. If that doesn't load on the hotspot, use **https://10.42.0.1:8000** instead, and use that same address from now on.
+3. Share > **Add to Home Screen** > Add. The icon is a green gauge named Glass dash.
+4. Open it from the Home Screen once while the Pi is up. That's when it saves its offline copy.
+
+To check the offline start: close the app (swipe it away), turn the Pi off, open the app. You should see Waiting for the truck. Power the Pi up; the dash appears within a few seconds of the WiFi coming back, with no tapping.
+
+Notes:
+- After a dash update (`setup.sh`), the app picks up the new version the next time it's opened with the Pi reachable.
+- If you ever re-flash the Pi, redo section 6 (new certificate), then delete and re-add the Home Screen app.
+- Guided Access (Settings > Accessibility > Guided Access) keeps the iPad locked to the dash if you want that.
 
 ## 8. Truck install (later)
 

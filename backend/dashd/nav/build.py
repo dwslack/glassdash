@@ -1,6 +1,8 @@
 """Build offline navigation data from an OSM extract (.osm.pbf).
 
-    python -m dashd.nav.build data/nav/bc.osm.pbf data/nav
+    python -m dashd.nav.build data/nav/osm/bc.osm.pbf data/nav
+
+`just nav-data bc ab` downloads the regions, merges them into one file and runs this.
 
 Makes data/nav/tiles.tar (Valhalla routing graph) and data/nav/places.db (search).
 Needs the [nav] extras: pyvalhalla and osmium. Run it on the Mac and copy data/nav
@@ -130,8 +132,9 @@ def build_places(pbf: Path, out: Path) -> int:
     return n
 
 
-def build_tiles(pbf: Path, nav_dir: Path) -> None:
-    """Valhalla routing tiles, tarred into nav_dir/tiles.tar."""
+def build_tiles(pbf: Path, nav_dir: Path, elevation: Path | None = None) -> None:
+    """Valhalla routing tiles, tarred into nav_dir/tiles.tar. With elevation (a folder of 30 m SRTM
+    tiles from `python -m dashd.nav.elevation`), each road gets its grade, which truck costing uses."""
     from valhalla import get_config
 
     tiles = nav_dir / "tiles"
@@ -143,6 +146,7 @@ def build_tiles(pbf: Path, nav_dir: Path) -> None:
     cfg["mjolnir"]["admin"] = ""
     cfg["mjolnir"]["timezone"] = ""
     cfg["mjolnir"]["concurrency"] = os.cpu_count() or 2
+    cfg["additional_data"]["elevation"] = str(elevation.resolve()) + "/" if elevation else ""
     cfg_path = nav_dir / "valhalla-build.json"
     cfg_path.write_text(json.dumps(cfg, indent=1))
     # pyvalhalla's wrapper scripts look for the real binaries on PATH next to python.
@@ -159,12 +163,14 @@ def main() -> None:
     ap.add_argument("pbf", type=Path)
     ap.add_argument("nav_dir", type=Path)
     ap.add_argument("--only", choices=["tiles", "places"])
+    ap.add_argument("--elevation", type=Path, default=None, help="30 m SRTM tiles to bake road grades into the tiles")
     args = ap.parse_args()
     args.nav_dir.mkdir(parents=True, exist_ok=True)
     if args.only != "places":
         t = time.time()
-        print("Building routing tiles (the long part)...", flush=True)
-        build_tiles(args.pbf, args.nav_dir)
+        elev = args.elevation if args.elevation and any(args.elevation.rglob("*.hgt*")) else None
+        print(f"Building routing tiles (the long part), {'with' if elev else 'without'} road grades...", flush=True)
+        build_tiles(args.pbf, args.nav_dir, elev)
         size = (args.nav_dir / "tiles.tar").stat().st_size / 1e6
         print(f"  tiles.tar {size:.0f} MB in {(time.time() - t) / 60:.1f} min", flush=True)
     if args.only != "tiles":

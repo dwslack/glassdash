@@ -17,10 +17,14 @@ import uvicorn
 
 from .body import BodyDecoder, BodyListener
 from .bus import SignalBus
+from .checkin import CheckIn
+from .dashcam import Dashcam, pick_dir
 from .diag import Diagnostics
+from .health import HealthLog, HealthRecorder, seed_sim_history
 from . import gpsd
 from .nav.favorites import Favorites
 from .nav.service import NavService
+from .tow import Trailers
 from .obd import Poller
 from .learn import Tap
 from .vehicles import ProfileError, load_profile
@@ -31,8 +35,10 @@ from .sim.ecu import EcuSim
 from .sim.gps import DEFAULT_TRACK, GpsSim
 from .sim.route import Route, list_tracks, track_path
 from .sim.vehicle import Vehicle
+from .score import ScoreLog, ScoreRecorder
 from .settings import Settings
 from .trips import TripLog, TripRecorder
+from .upkeep import Upkeep
 
 log = logging.getLogger("dashd")
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,11 +48,16 @@ SIM_BODY_CHANNEL = "glassdash-sim-body"
 
 def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir: Path, scenario: str = "",
           body_channel: str | None = None, nav_dir: Path | None = None, gps: str = "127.0.0.1:2947",
-          pi_voice: dict | None = None):
+          dashcam_dir: Path | None = None, pi_voice: dict | None = None):
     sig = SignalBus()
     # Sim drives go in their own file so they never mix with real ones.
     trip_log = TripLog(data_dir / ("trips-sim.db" if source == "sim" else "trips.db"))
     settings = Settings(data_dir / "settings.json")
+    # Driving score and health trends live in the same file as the trips they belong to.
+    scores = ScoreLog(trip_log.db)
+    health = HealthRecorder(sig, HealthLog(trip_log.db))
+    if source == "sim" and seed_sim_history(trip_log.db):
+        log.info("sim: added a few weeks of normal past drives so health baselines exist")
     # --vehicle wins for this run; otherwise the one picked in Settings.
     try:
         profile = load_profile(vehicle or settings["vehicle"])
@@ -59,6 +70,13 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
     pids, body_frames = profile.pids, profile.frames
     decoder = BodyDecoder(body_frames)
     tap = Tap()
+    checkin = CheckIn(sig, trip_log, settings)
+    dashcam = Dashcam(sig, settings, dashcam_dir or pick_dir(data_dir))
+    favorites = Favorites(data_dir / "favorites.json")
+    # Fill-ups, odometer, maintenance, logbook. The sim works out fuel calibration but never
+    # writes it to Settings, which it shares with the real truck.
+    upkeep = Upkeep(sig, trip_log.db, settings, apply_cal=source != "sim",
+                    places_db=(nav_dir if nav_dir is not None else data_dir / "nav") / "places.db", favorites=favorites)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -122,7 +140,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
                                   keep_speed=True, loop=False)
 
         app.state.nav = NavService(sig, nav_dir if nav_dir is not None else data_dir / "nav", on_route=follow,
-                                   favorites=Favorites(data_dir / "favorites.json"))
+                                   favorites=favorites, rig=app.state.rig, settings=settings)
         for what, why in app.state.nav.problems.items():
             log.warning("navigation: %s unavailable: %s", what, why)
         tasks.append(asyncio.create_task(app.state.nav.run(stop)))
@@ -136,7 +154,13 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         app.state.diag = Diagnostics(poller, sig)
         tasks.append(asyncio.create_task(poller.run(stop)))
         tasks.append(asyncio.create_task(app.state.diag.watch_mil(stop)))
-        tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings).run(stop)))
+        tasks.append(asyncio.create_task(checkin.run(stop)))
+        tasks.append(asyncio.create_task(dashcam.run(stop)))
+        tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings, trailer=lambda: app.state.rig()["trailer"]).run(stop)))
+        tasks.append(asyncio.create_task(ScoreRecorder(sig, scores).run(stop)))
+        health.request = poller.request  # fast voltage polls while cranking, Mode 06 misfire counts
+        tasks.append(asyncio.create_task(health.run(stop)))
+        tasks.append(asyncio.create_task(upkeep.meter.run(stop)))
         try:
             yield
         finally:
@@ -150,7 +174,8 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
             app.state.diag = None
 
     app = create_app(sig, lifespan=lifespan, frontend_dist=ROOT / "frontend" / "dist", track=track, trips=trip_log, pids=pids,
-                     settings=settings, map_dir=data_dir, profile=profile, tap=tap)
+                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, checkin=checkin,
+                     dashcam=dashcam, upkeep=upkeep, scores=scores, health=health, trailers=Trailers(data_dir / "trailers.json"))
     if pi_voice is not None:
         from .pivoice import PiVoice
         app.state.pivoice = PiVoice(data_dir, **pi_voice)
@@ -173,6 +198,8 @@ def main() -> None:
     ap.add_argument("--gps", default="127.0.0.1:2947",
                     help="socketcan only: gpsd HOST:PORT for the real GPS; '' to disable")
     ap.add_argument("--nav-dir", type=Path, default=None, help="offline routing + search data (default DATA/nav)")
+    ap.add_argument("--dashcam-dir", type=Path, default=None,
+                    help="where dashcam clips go (default /mnt/dashcam if a drive is mounted there, else DATA/dashcam)")
     ap.add_argument("--tls-dir", type=Path, default=None,
                     help="serve HTTPS with cert.pem + key.pem from here (default DATA/tls if present; the iPad mic needs it)")
     # Voice on the Pi itself through a USB speakerphone (pi/setup.sh --pi-voice writes /etc/glassdash/voice.env).
@@ -196,7 +223,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO)
     try:
         app = build(args.source, args.channel, args.vehicle, args.track, args.data, args.scenario,
-                    args.body_channel, args.nav_dir, args.gps,
+                    args.body_channel, args.nav_dir, args.gps, args.dashcam_dir,
                     pi_voice={"device": args.audio_device, "whisper_model": args.whisper_model,
                               "piper_voice": args.piper_voice} if args.pi_voice else None)
     except ProfileError as e:

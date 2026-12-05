@@ -1,11 +1,13 @@
 import maplibregl from "maplibre-gl";
 import { settings } from "./settings";
 import { piSay } from "./voice";
-import type { Fix, NavState } from "./types";
+import { pickTrailer } from "./tow";
+import type { Fix, Hill, NavState } from "./types";
 
 // Turn-by-turn navigation: destination search, next-turn banner, lane arrows, ETA bar and spoken prompts.
 // Routing and timing of prompts happen in dashd; this only shows and speaks what it sends.
 
+interface NavStep { i: number; type: string; modifier: string; exit: number | null; exit_number: string; instruction: string; name: string; at_m: number; length_m: number; }
 interface Place { name: string; city: string; kind: string; lat: number; lon: number; distance_m: number | null; note?: string; id?: string; }
 
 const ANGLE: Record<string, number> = {
@@ -59,6 +61,7 @@ export function mountNav(
   wrap.insertAdjacentHTML("beforeend", `
     <div id="nav-panel" hidden>
       <input id="nav-q" type="search" placeholder="Where to? Town, business, street or address" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div id="nav-rig"><span></span><button class="rig-change">Change</button></div>
       <div id="nav-msg"></div>
       <div id="nav-pin" hidden><div class="where"></div>
         <div class="row"><button class="go">Go here</button><input class="pin-name" value="Home" maxlength="60" autocapitalize="words"><button class="save">Save</button></div></div>
@@ -66,8 +69,10 @@ export function mountNav(
       <div class="hint">Or tap the map to drop a pin.</div>
     </div>
     <div id="nav-banner" hidden></div>
+    <div id="nav-elev" hidden><svg preserveAspectRatio="none"></svg><span class="lbl"></span></div>
+    <div id="nav-steps" hidden><button class="head"><span class="title">Directions</span><span class="count"></span><span class="chev"></span></button><ol></ol></div>
     <div id="nav-bar" hidden><span class="eta"></span><span class="left"></span>
-      <button class="mute" title="Voice prompts">Voice on</button><button class="end">End</button></div>`);
+      <button class="list" title="All the turns">Steps</button><button class="mute" title="Voice prompts">Voice on</button><button class="end">End</button></div>`);
   const panel = wrap.querySelector<HTMLElement>("#nav-panel")!;
   const input = wrap.querySelector<HTMLInputElement>("#nav-q")!;
   const msg = wrap.querySelector<HTMLElement>("#nav-msg")!;
@@ -75,6 +80,18 @@ export function mountNav(
   const banner = wrap.querySelector<HTMLElement>("#nav-banner")!;
   const bar = wrap.querySelector<HTMLElement>("#nav-bar")!;
   const muteBtn = bar.querySelector<HTMLButtonElement>(".mute")!;
+  const rigLine = wrap.querySelector<HTMLElement>("#nav-rig span")!;
+  wrap.querySelector<HTMLButtonElement>(".rig-change")!.onclick = () => pickTrailer();
+  const elev = wrap.querySelector<HTMLElement>("#nav-elev")!;
+  const elevSvg = elev.querySelector<SVGSVGElement>("svg")!;
+  let profile: { points: [number, number][]; hills: Hill[] } | null = null;
+  const stepsEl = wrap.querySelector<HTMLElement>("#nav-steps")!;
+  const stepsList = stepsEl.querySelector("ol")!;
+  const STEPS_KEY = "glassdash.directions.expanded"; // per screen: the iPad and the Pi each remember their own
+  let expanded = localStorage.getItem(STEPS_KEY) === "1";
+  const listBtn = bar.querySelector<HTMLButtonElement>(".list")!;
+  let steps: NavStep[] = [];
+  let lastNav: NavState | null = null;
   let muted = false;
   let routeId: number | null = null;
   let lastSpeak: number | null = null;
@@ -147,8 +164,9 @@ export function mountNav(
     search();
     try {
       const st = await (await fetch("/api/nav/status")).json();
-      const problems = Object.values(st.problems ?? {}) as string[];
+      const problems = Object.entries(st.problems ?? {}).filter(([k]) => k !== "grades").map(([, v]) => v) as string[];
       msg.textContent = st.routing && st.search ? "" : `Offline navigation isn't set up: ${problems.join("; ")}`;
+      rigLine.textContent = st.rig ? `Planning for: ${st.rig}` : "";
     } catch { msg.textContent = "Navigation needs dashd running."; }
   };
   button.onclick = () => setPanel(panel.hidden);
@@ -196,15 +214,47 @@ export function mountNav(
     muteBtn.classList.toggle("off", muted);
     if (muted && "speechSynthesis" in window) speechSynthesis.cancel();
   };
+  // Step list: every turn still ahead, with the distance to it from where the truck is now.
+  // Directions panel: always on screen while navigating. Collapsed it shows the next two turns;
+  // expanded, every turn still ahead. Tap its header (or Steps, or the turn banner) to switch.
+  const setExpanded = (on: boolean) => {
+    expanded = on;
+    localStorage.setItem(STEPS_KEY, on ? "1" : "0");
+    stepsEl.classList.toggle("expanded", on);
+    listBtn.classList.toggle("on", on);
+    if (lastNav) renderSteps(lastNav);
+  };
+  setExpanded(expanded);
+  stepsEl.querySelector<HTMLButtonElement>(".head")!.onclick = () => setExpanded(!expanded);
+  listBtn.onclick = () => setExpanded(!expanded);
+  banner.onclick = () => setExpanded(!expanded);
+  function renderSteps(nav: NavState) {
+    const all = steps.filter((s) => s.i > nav.step);
+    const ahead = expanded ? all : all.slice(0, 2);
+    stepsEl.querySelector(".count")!.textContent = all.length ? `${all.length} turn${all.length === 1 ? "" : "s"} · ${fmtDist(nav.remaining_m)}` : "";
+    stepsEl.querySelector(".chev")!.textContent = expanded ? "▾ Less" : all.length > 2 ? "▸ All" : "";
+    stepsList.innerHTML = ahead.length ? ahead.map((s, k) =>
+      `<li class="${k === 0 ? "next" : ""}"><span class="icon">${arrowSvg(s.type, s.modifier, s.exit, 30)}</span>` +
+      `<span class="what">${s.exit_number ? `<span class="exitno">Exit ${esc(s.exit_number)}</span>` : ""}${esc(s.instruction || s.name)}</span>` +
+      `<em>${fmtDist(Math.max(0, s.at_m - nav.done_m))}</em></li>`).join("")
+      : `<li class="none">No more turns.</li>`;
+  }
+
   bar.querySelector<HTMLButtonElement>(".end")!.onclick = () => fetch("/api/nav", { method: "DELETE" });
 
   async function loadRoute(id: number | null) {
     routeId = id;
     let coords: [number, number][] = [];
+    profile = null;
+    steps = [];
     if (id != null) {
-      const r = await (await fetch("/api/nav/route")).json();
+      const [r, st] = await Promise.all([(await fetch("/api/nav/route")).json(), fetch("/api/nav/steps").then((x) => x.json()).catch(() => ({}))]);
       coords = (r.points ?? []).map(([lat, lon]: [number, number]) => [lon, lat]);
+      if (r.profile?.points?.length > 1) profile = r.profile;
+      steps = st.steps ?? [];
+      if (lastNav) renderSteps(lastNav);
     }
+    drawProfile();
     const data = { type: "Feature" as const, properties: {}, geometry: { type: "LineString" as const, coordinates: coords } };
     const src = map.getSource("nav-route") as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(data);
@@ -218,11 +268,42 @@ export function mountNav(
     if (map.getLayer("route")) map.setLayoutProperty("route", "visibility", id != null ? "none" : "visible");
   }
 
+  // Elevation along the route: the climb and descents (shaded), and a line where the truck is.
+  // Shown while towing, or when the route has a hill worth knowing about.
+  function drawProfile() {
+    if (!profile) { elevSvg.innerHTML = ""; return; }
+    const pts = profile.points;
+    const len = pts[pts.length - 1][0] || 1;
+    let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
+    if (hi - lo < 100) { const m = (hi + lo) / 2; lo = m - 50; hi = m + 50; }
+    const x = (d: number) => (d / len) * 1000, y = (h: number) => 95 - ((h - lo) / (hi - lo)) * 85;
+    const line = pts.map(([d, h], i) => `${i ? "L" : "M"}${x(d).toFixed(1)} ${y(h).toFixed(1)}`).join("");
+    elevSvg.setAttribute("viewBox", "0 0 1000 100");
+    elevSvg.innerHTML = profile.hills.map((h) => `<rect class="${h.kind}" x="${x(h.start_m)}" width="${Math.max(2, x(h.end_m) - x(h.start_m))}" y="0" height="100"/>`).join("") +
+      `<path class="area" d="${line}L1000 100L0 100Z"/><path class="ln" d="${line}"/><line class="here" x1="0" x2="0" y1="0" y2="100"/>`;
+    elev.querySelector(".lbl")!.textContent = `${Math.round(lo)}–${Math.round(hi)} m`;
+  }
+
+  function hillText(h: NonNullable<NonNullable<NavState["grade"]>["hill"]>): string {
+    const what = `${Math.abs(h.avg_pct).toFixed(0)}% ${h.kind === "descent" ? "downhill" : "climb"} for ${fmtDist(h.length_m)}`;
+    return h.in_m > 0 ? `${what} in ${fmtDist(h.in_m)}` : `${what}, ${fmtDist(h.left_m)} to go`;
+  }
+
   return (nav) => {
     const id = nav ? nav.route_id : null;
     if (id !== routeId) loadRoute(id);
     banner.hidden = bar.hidden = !nav;
+    elev.hidden = !nav || !profile || !(nav.towing || profile.hills.length);
+    if (nav && profile && !elev.hidden) {
+      const len = profile.points[profile.points.length - 1][0] || 1;
+      const here = Math.max(0, Math.min(1000, ((len - nav.remaining_m) / len) * 1000));
+      elevSvg.querySelector(".here")?.setAttribute("x1", String(here));
+      elevSvg.querySelector(".here")?.setAttribute("x2", String(here));
+    }
+    lastNav = nav ?? null;
+    stepsEl.hidden = !nav || !steps.length;
     if (!nav) { lastSpeak = null; return; }
+    renderSteps(nav);
 
     if (lastSpeak === null) lastSpeak = nav.speak.id; // joining mid-route: don't replay the last prompt
     else if (nav.speak.id !== lastSpeak) { lastSpeak = nav.speak.id; say(nav.speak.text); }
@@ -240,7 +321,9 @@ export function mountNav(
       banner.innerHTML = `<div class="icon">${arrowSvg(n.type, n.modifier, n.exit)}</div>` +
         `<div class="main"><div class="dist">${fmtDist(n.distance_m)}</div>` +
         `<div class="text">${n.exit_number ? `<span class="exitno">Exit ${esc(n.exit_number)}</span>` : ""}${esc(n.text || n.instruction)}</div>` +
-        (n.sub ? `<div class="sub">${esc(n.sub)}</div>` : "") + `${lanes}</div>${then}`;
+        (n.sub ? `<div class="sub">${esc(n.sub)}</div>` : "") + `${lanes}` +
+        (nav.grade?.hill && nav.grade.hill.in_m < 5000 ? `<div class="hill ${nav.grade.hill.kind}">${nav.grade.hill.kind === "descent" ? "▼" : "▲"} ${hillText(nav.grade.hill)}</div>` : "") +
+        `</div>${then}`;
     }
     const eta = new Date(nav.eta_ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     bar.querySelector(".eta")!.textContent = nav.status === "arrived" ? "Arrived" : `Arrive ${eta}`;

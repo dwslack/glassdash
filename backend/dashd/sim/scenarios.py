@@ -17,10 +17,11 @@ class Scenario:
     id: str
     name: str
     about: str
-    fault: str = ""      # Vehicle.scenario: "", overheat, lowvolt, oilpressure, towing
+    fault: str = ""      # Vehicle.scenario: "", overheat, lowvolt, oilpressure, towing, transdrift, misfire, ...
     key_off: bool = False
     night: bool = False
     show: str = ""
+    restart: bool = False  # stall and restart the engine on load, so a crank happens now
 
 
 SCENARIOS = [
@@ -35,6 +36,17 @@ SCENARIOS = [
     Scenario("parked", "Parked, key off", "Engine off: driver door and tailgate open, then the truck locks.",
              key_off=True, show="#truck"),
     Scenario("night", "Night drive", "Normal drive with night mode forced on.", night=True),
+    # Health trends and driving score. The sim starts with a few weeks of normal history, so drift shows at once.
+    Scenario("transdrift", "Trans running hot", "Same load as usual, but the transmission settles about 14°C hotter "
+             "than its baseline. Health warns after a few minutes.", fault="transdrift", show="#health"),
+    Scenario("misfire", "Misfire, cylinder 3", "Cylinder 3 misfires now and then; the Mode 06 counts climb.",
+             fault="misfire", show="#health"),
+    Scenario("lean", "Bank 2 running lean", "Bank 2 fuel trim creeps up to about +14% (a vacuum leak).",
+             fault="lean", show="#health"),
+    Scenario("weakbattery", "Weak battery", "Restarts the engine: 12.1 V before the start and a dip to 8.7 V "
+             "while cranking.", fault="weakbattery", restart=True, show="#health"),
+    Scenario("aggressive", "Hard braking", "A hard stop and a hard pull away every 40 s. Shows on the drive's "
+             "score after it ends.", fault="aggressive"),
 ]
 BY_ID = {s.id: s for s in SCENARIOS}
 IDS = [s.id for s in SCENARIOS]
@@ -52,6 +64,8 @@ def apply(v: Vehicle, s: Scenario) -> None:
     v.set_key_off(s.key_off)
     v.night = s.night
     v.scenario_id = s.id
+    if s.restart and not s.key_off:
+        v.restart()
 
 
 def as_dict(s: Scenario) -> dict:

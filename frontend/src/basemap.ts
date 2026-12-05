@@ -3,9 +3,10 @@ import type { LayerSpecification, StyleSpecification } from "maplibre-gl";
 import maplibregl from "maplibre-gl";
 import { Protocol } from "pmtiles";
 
-// Offline BC street map: data/maps/bc.pmtiles served by dashd at /tiles (see `just map-bc`).
+// Offline street map: data/maps/offline.pmtiles served by dashd at /tiles (see `just map bc ab`).
+// Older installs have the BC-only bc.pmtiles instead, which still works.
 // Labels need fonts in data/map-assets (see `just map-assets`); without them the map draws unlabelled.
-const PMTILES = "/tiles/bc.pmtiles";
+const PMTILES_FILES = ["/tiles/offline.pmtiles", "/tiles/bc.pmtiles"];
 const FONT_PROBE = "/map-assets/fonts/Noto Sans Regular/0-255.pbf";
 const SPRITE_PROBE = "/map-assets/sprites/v4/dark.json";
 
@@ -28,7 +29,10 @@ export function satelliteUrl(key: string): string {
 
 export async function buildBasemap(esriKey: string): Promise<Basemap> {
   if (!protocolAdded) { maplibregl.addProtocol("pmtiles", new Protocol().tile); protocolAdded = true; }
-  const [hasStreet, hasFonts, hasSprite] = await Promise.all([exists(PMTILES), exists(FONT_PROBE), exists(SPRITE_PROBE)]);
+  const [found, hasFonts, hasSprite] = await Promise.all([
+    Promise.all(PMTILES_FILES.map(exists)), exists(FONT_PROBE), exists(SPRITE_PROBE)]);
+  const pmtiles = PMTILES_FILES[found.indexOf(true)];
+  const hasStreet = pmtiles !== undefined;
   const origin = location.origin;
   const style: StyleSpecification = {
     version: 8,
@@ -42,7 +46,7 @@ export async function buildBasemap(esriKey: string): Promise<Basemap> {
   };
   let vectorIds: string[] = [];
   if (hasStreet) {
-    style.sources.protomaps = { type: "vector", url: `pmtiles://${origin}${PMTILES}`, attribution: OSM_ATTRIBUTION };
+    style.sources.protomaps = { type: "vector", url: `pmtiles://${origin}${pmtiles}`, attribution: OSM_ATTRIBUTION };
     const vl = layers("protomaps", namedFlavor("dark"), hasFonts ? { lang: "en" } : undefined) as LayerSpecification[];
     vectorIds = vl.map((l) => l.id);
     style.layers.push(...vl);

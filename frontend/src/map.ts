@@ -1,7 +1,7 @@
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { buildBasemap, satelliteUrl, showBasemap } from "./basemap";
-import { onSettings, saveSettings, settings } from "./settings";
+import { onSettings, saveSettings, settings, type MapView } from "./settings";
 import { mountNav } from "./nav";
 import { mountStreetView } from "./streetview";
 import { mountVoice } from "./voice";
@@ -32,7 +32,7 @@ export async function mountMap(container: HTMLElement, note: HTMLElement, toggle
     toggle.textContent = kind === "satellite" ? "Map" : "Satellite";
     note.textContent =
       kind === "satellite" && satErrors > 3 ? "Satellite needs internet. No connection to the imagery server." :
-      kind === "street" && !bm.hasStreet ? "No offline map installed yet (just map-bc). Showing the route only." : "";
+      kind === "street" && !bm.hasStreet ? "No offline map installed yet (just map bc). Showing the route only." : "";
   };
   toggle.onclick = () => { saveSettings({ basemap: settings.basemap === "satellite" ? "street" : "satellite" }); };
   onSettings(render);
@@ -61,7 +61,6 @@ export async function mountMap(container: HTMLElement, note: HTMLElement, toggle
   let last: [number, number] | null = null;
   mountStreetView(map, document.getElementById("sv-toggle") as HTMLButtonElement, document.getElementById("sv-panel")!, () => last);
   const updateNav = mountNav(map, container.parentElement!, document.getElementById("nav-toggle") as HTMLButtonElement, () => last);
-  let following = false;
 
   void mountVoice(container.parentElement!);
 
@@ -77,12 +76,40 @@ export async function mountMap(container: HTMLElement, note: HTMLElement, toggle
   const setFree = (on: boolean) => {
     free = on;
     recenter.hidden = !on;
-    if (!on && lastFix) { following = !(lastNav && lastNav.status !== "arrived"); follow(lastFix, lastNav, true); }
+    if (!on && lastFix) follow(lastFix, lastNav, true);
   };
   for (const ev of ["dragstart", "zoomstart", "rotatestart", "pitchstart"] as const) {
     map.on(ev, (e: { originalEvent?: Event }) => { if (e.originalEvent && !free) setFree(true); });
   }
   recenter.onclick = () => setFree(false);
+
+  // Orientation: north up, direction of travel up, or 3D (tilted, looking ahead). One setting for normal
+  // driving and one for navigation; the compass button cycles whichever is in use now.
+  const VIEWS: MapView[] = ["north", "heading", "3d"];
+  const LABEL: Record<MapView, string> = { north: "N", heading: "", "3d": "3D" };
+  const TITLE: Record<MapView, string> = { north: "North up", heading: "Direction of travel up", "3d": "3D view" };
+  const navActive = () => !!(lastNav && lastNav.status !== "arrived");
+  const viewKey = () => (navActive() ? "map_view_nav" : "map_view") as "map_view" | "map_view_nav";
+  const mode = (): MapView => settings[viewKey()] ?? (navActive() ? "3d" : "north");
+  const compass = document.createElement("button");
+  compass.id = "compass";
+  compass.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2 L16 12 L12 10.5 L8 12 Z" fill="#ff5a5a"/><path d="M12 22 L8 12 L12 13.5 L16 12 Z" fill="currentColor" opacity="0.6"/></svg><span></span>`;
+  document.getElementById("map-buttons")!.prepend(compass);
+  const needle = compass.querySelector("svg")!;
+  const showCompass = () => {
+    needle.style.transform = `rotate(${-map.getBearing()}deg)`;
+    const m = mode();
+    compass.querySelector("span")!.textContent = LABEL[m];
+    compass.title = `${TITLE[m]} (tap to change)`;
+  };
+  map.on("rotate", showCompass);
+  onSettings(showCompass);
+  compass.onclick = async () => {
+    const next = VIEWS[(VIEWS.indexOf(mode()) + 1) % VIEWS.length];
+    await saveSettings({ [viewKey()]: next });
+    showCompass();
+    if (free) setFree(false); else if (lastFix) follow(lastFix, lastNav, true);
+  };
   // Voice commands and other modules drive the map through this event.
   window.addEventListener("glassdash:map", (e) => {
     const action = (e as CustomEvent<string>).detail;
@@ -93,18 +120,25 @@ export async function mountMap(container: HTMLElement, note: HTMLElement, toggle
     }
   });
 
+  let lastView = "";
   function follow(fix: Fix, nav: NavState | null | undefined, now = false) {
-    const duration = now ? 600 : undefined;
-    if (nav && nav.status !== "arrived") {
-      // Navigating: heading-up, tilted, truck low on the screen, zoomed out as speed rises.
-      following = true;
-      const zoom = fix.speed > 80 ? 14.5 : fix.speed > 45 ? 15.5 : 16.5;
-      map.easeTo({ center: [fix.lon, fix.lat], bearing: fix.speed > 3 ? fix.heading : map.getBearing(), pitch: 50, zoom,
-        padding: { top: container.clientHeight * 0.45, bottom: 0, left: 0, right: 0 }, duration: duration ?? 250, easing: (t) => t });
-    } else if (following) {
-      following = false;
-      map.easeTo({ center: [fix.lon, fix.lat], bearing: 0, pitch: 0, zoom: 14, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 600 });
-    } else map.easeTo({ center: [fix.lon, fix.lat], duration: duration ?? 200, easing: (t) => t });
+    const navigating = !!(nav && nav.status !== "arrived");
+    const m = mode();
+    const view = `${navigating}:${m}`;
+    const changed = view !== lastView;
+    const wasNavigating = lastView.startsWith("true");
+    lastView = view;
+    const opts: maplibregl.EaseToOptions = { center: [fix.lon, fix.lat], easing: (t) => t };
+    // Turn the map only when moving: a parked GPS heading wanders.
+    opts.bearing = m === "north" ? 0 : fix.speed > 3 ? fix.heading : map.getBearing();
+    opts.pitch = m === "3d" ? 50 : 0;
+    // Heading up and 3D put the truck low on the screen so more of the road ahead shows.
+    const low = m === "north" ? 0 : container.clientHeight * (m === "3d" ? 0.45 : 0.3);
+    opts.padding = { top: low, bottom: 0, left: 0, right: 0 };
+    if (navigating) opts.zoom = fix.speed > 80 ? 14.5 : fix.speed > 45 ? 15.5 : 16.5; // zoom out as speed rises
+    else if (wasNavigating && changed) opts.zoom = 14;
+    opts.duration = now || changed ? 600 : navigating ? 250 : 200;
+    map.easeTo(opts);
   }
 
   return (fix, nav) => {

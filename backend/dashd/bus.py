@@ -24,6 +24,8 @@ class SignalBus:
     body: dict | None = None  # doors/locks/lights from the body bus, None if not heard
     nav: dict | None = None  # turn-by-turn guidance while navigating
     sim: dict | None = None  # simulator state (scenario, key off, night); None on the real truck
+    health: dict | None = None  # early warnings from HealthRecorder: {drifting: [{id, text}]}
+    dashcam: dict | None = None  # {on, recording, saved_ts} from Dashcam; None when there's no dashcam
 
     def set(self, name: str, value: float, unit: str, ts: float | None = None, stale_after: float | None = None) -> None:
         self.signals[name] = Reading(value, unit, ts if ts is not None else time.time(), stale_after)
@@ -57,4 +59,6 @@ class SignalBus:
             "body": self.body,
             "nav": self.nav,
             "sim": self.sim,
+            "health": self.health,
+            "dashcam": self.dashcam,
         }
