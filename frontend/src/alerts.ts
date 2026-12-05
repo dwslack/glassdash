@@ -5,6 +5,7 @@ import { upkeep } from "./upkeep";
 
 export type Level = "warn" | "bad";
 export interface Alert { id: string; level: Level; text: string; snooze_ms?: number; }
+const HEALTH_SNOOZE = 12 * 3600_000; // health trends are slow: once seen, hidden for the rest of the day
 
 // Thresholds come from Settings (defaults are starting points for a 5.3 L / 6L80; tune once real data is in).
 // Electrical and oil-pressure rules only apply with the engine running (key-on/engine-off reads low by design).
@@ -56,6 +57,13 @@ export function evaluate(s: Snapshot): Alert[] {
     if (Date.now() - blinkerSince[k]! > 30_000) add("blinker", "warn", `${k === "L" ? "Left" : "Right"} turn signal still on`);
   } else { blinkerSince.L = blinkerSince.R = undefined; }
 
+  // Health trends: something drifting from this truck's own baseline (computed on dashd).
+  // Trans temp is judged per load band; one banner is enough when several bands drift together.
+  let transShown = false;
+  for (const h of s.health?.drifting ?? []) {
+    if (h.id.startsWith("health_trans_")) { if (transShown) continue; transShown = true; out.push({ id: "health_trans", level: "warn", text: h.text, snooze_ms: HEALTH_SNOOZE }); }
+    else out.push({ id: h.id, level: "warn", text: h.text, snooze_ms: HEALTH_SNOOZE });
+  }
   // Overdue service, only while stopped (start of a drive, at the pump). Tap hides it until tomorrow.
   const due = upkeep?.maintenance.due.filter((d) => d.status === "overdue") ?? [];
   if (due.length && speed < 5) out.push({ id: "service", level: "warn", snooze_ms: 12 * 3600_000,
@@ -65,7 +73,8 @@ export function evaluate(s: Snapshot): Alert[] {
   return out;
 }
 
-// Banners above the footer on every page. Tapping hides a warning for 10 minutes; "bad" alerts can't be hidden.
+// Banners above the footer on every page. Tapping hides a warning for 10 minutes (health warnings for 12 hours);
+// "bad" alerts can't be hidden.
 export function mountAlerts(root: HTMLElement): (s: Snapshot) => void {
   const snoozed = new Map<string, number>();
   let last = "";

@@ -31,6 +31,7 @@ The delay-off relay keeps the Pi powered for a few minutes after key-off, and th
 - Optional: use the Pi 5's power button pad to wake it from halt when ignition returns.
 
 ### 1.5 Measure cranking dips
+**Partly built** (PR #16): each start logs resting and lowest cranking voltage plus the Pi's under-voltage flags (Health page, Engine starts). Not yet: detecting a reboot during the crank.
 Starter cranking can pull the battery to 8–9 V, which may drop the 12 V to 5 V buck out and reboot the Pi.
 - Log `vcgencmd get_throttled` and battery voltage around each start.
 - Show "rebooted during crank" in Diagnostics, so it's obvious whether extra hardware (a hold-up UPS) is needed.
@@ -46,6 +47,7 @@ A Tow view already existed (trans temp first, auto-switch when the trans heats).
 - Still to do: check the truck's dimensions against the door sticker, and try it on real BC data and on the Pi.
 
 ### 2.2 Engine and transmission health trends
+**Built** (PR #16): see README, "How health trends work".
 - Trend trans temp, coolant, fuel trims (short and long term, per bank), misfire counts per cylinder (Mode 06 / GM Mode 22) and battery voltage, per drive.
 - Compare each drive with the truck's own baseline and raise an early warning when something drifts (for example trans temp creeping up for the same load and ambient).
 - Health page with the trends and a short list of what's drifting.
@@ -86,5 +88,6 @@ Today: the page has `apple-mobile-web-app-capable` and the WebSocket reconnects 
 - Merged or multiple PMTiles and routing tiles, with a size check against the SD card.
 
 ### 3.3 Driving score
+**Built** (PR #16), except time over the speed limit: hard stops, hard starts and idling per drive, weekly summary on the Trips page.
 - Count harsh braking and acceleration (from OBD speed), idle time and time over the speed limit where OSM has it.
 - Per-drive score and a weekly summary on the Trips page. Feedback after the drive, never during it.

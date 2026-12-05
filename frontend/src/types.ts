@@ -11,8 +11,17 @@ export interface TripLive {
   current: (TripTotals & { id: number; start_ts: number; max_speed: number }) | null;
   counters: Record<string, TripTotals & { since_ts: number }>;
 }
+export interface ScoreEvent { ts: number; kind: "brake" | "accel"; kmhs: number; speed: number; lat: number | null; lon: number | null; }
+export interface TripScore {
+  score: number; lost: { braking: number; acceleration: number; idling: number }; idle_pct: number;
+  harsh_brakes: number; harsh_accels: number; long_idles: number; events?: ScoreEvent[];
+}
+export interface ScoreSummary {
+  drives: number; distance_km: number; score: number | null; harsh_brakes: number; harsh_accels: number; idle_s: number; long_idles: number;
+}
 export interface TripRecord extends TripTotals {
   id: number; start_ts: number; end_ts: number | null; max_speed: number; track?: [number, number][]; trailer?: string;
+  score?: TripScore | null; // only once the drive has ended
 }
 
 export interface Snapshot {
@@ -22,6 +31,7 @@ export interface Snapshot {
   body?: Body | null;
   nav?: NavState | null;
   sim?: { scenario: string; key_off: boolean; night: boolean } | null; // only when dashd runs the simulator
+  health?: { drifting: { id: string; text: string }[] } | null; // early warnings from the health trends
   dashcam?: { on: boolean; recording: boolean; saved_ts: number | null } | null;
 }
 
