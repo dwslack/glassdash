@@ -9,6 +9,8 @@ Group=glassdash
 EnvironmentFile=-/etc/glassdash/dashd.env
 # Voice on the Pi (setup.sh --pi-voice): GLASSDASH_PI_VOICE=1 plus the audio device and model
 EnvironmentFile=-/etc/glassdash/voice.env
+# Cloud sync to Supabase on home WiFi (glassdash-cloud setup): URL, key, the Pi's login, WiFi names
+EnvironmentFile=-/etc/glassdash/cloud.env
 WorkingDirectory=/opt/glassdash/backend
 ExecStart=/opt/glassdash/.venv/bin/python -m dashd --source socketcan --channel hscan --body-channel swcan --data /var/lib/glassdash $DASHD_ARGS
 Restart=always

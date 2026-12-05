@@ -245,6 +245,49 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------
+head_ "Cloud sync (optional)"
+if [ ! -f /etc/glassdash/cloud.env ]; then
+  pass "not set up (optional: sudo glassdash-cloud setup, docs/cloud-sync.md)"
+else
+  [ "$(stat -c '%a %U' /etc/glassdash/cloud.env)" = "640 root" ] && pass "cloud.env is private (640 root)" \
+    || warn "cloud.env holds a password; fix with: sudo chmod 640 /etc/glassdash/cloud.env && sudo chown root:glassdash /etc/glassdash/cloud.env"
+  cs=$(curl -fsSk -m 10 "https://localhost:$PORT/api/cloud" 2>/dev/null || curl -fsS -m 10 "http://localhost:$PORT/api/cloud" 2>/dev/null || true)
+  if [ -z "$cs" ]; then
+    warn "couldn't ask dashd for the sync status (is dashd running?)"
+  elif [ "$(jq -r .enabled <<<"$cs")" != true ]; then
+    fail "cloud.env is there but sync is off: missing $(jq -r '.missing | join(", ")' <<<"$cs") (sudo glassdash-cloud setup)"
+  else
+    pass "on, to $(jq -r .project <<<"$cs") when on: $(jq -r '.networks | join(", ")' <<<"$cs")"
+    url=$(sed -n 's/^GLASSDASH_CLOUD_URL=//p' /etc/glassdash/cloud.env)
+    if curl -fsS -m 10 -o /dev/null "$url/auth/v1/health" -H "apikey: $(sed -n 's/^GLASSDASH_CLOUD_KEY=//p' /etc/glassdash/cloud.env)" 2>/dev/null; then
+      pass "Supabase reachable from here"
+    else
+      warn "Supabase not reachable right now (no internet, or the project is paused: open it in supabase.com to wake it)"
+    fi
+    last=$(jq -r '.last_ok_ts // empty' <<<"$cs")
+    err=$(jq -r '.last_error // empty' <<<"$cs")
+    [ -n "$last" ] && pass "last sync $(date -d "@${last%.*}" '+%Y-%m-%d %H:%M')" || warn "no sync yet since dashd started (try: glassdash-cloud sync)"
+    [ -n "$err" ] && warn "last error: $err"
+    waiting=$(jq -r '[.pending // {} | to_entries[] | select(.value > 0) | "\(.value) \(.key)"] | join(", ")' <<<"$cs")
+    [ -n "$waiting" ] && pass "waiting to upload: $waiting" || pass "nothing waiting to upload"
+    if [ "$(jq -r .cell.on <<<"$cs")" = true ]; then
+      pass "cellular: $(jq -r '"\(.cell.used_mb // 0) of \(.cell.cap_mb) MB used this month"' <<<"$cs")"
+      if ! command -v mmcli >/dev/null || ! mmcli -L 2>/dev/null | grep -q /Modem/; then
+        warn "cellular is on but no modem found (plugged in? mmcli -L)"
+      elif nmcli -t -f TYPE,STATE dev | grep -q '^gsm:connected'; then
+        m=$(mmcli -L | grep -o '/Modem/[0-9]*' | head -1 | tr -dc 0-9)
+        pass "modem connected: $(mmcli -m "$m" | grep -E 'operator name|signal quality' | sed 's/^ *| *//; s/  */ /g' | paste -sd ';' -)"
+      else
+        warn "modem found but not connected (SIM, signal or APN: nmcli connection up glassdash-lte)"
+      fi
+    fi
+    systemctl is-active -q glassdash-cloudwifi.service \
+      && pass "after key-off in the truck, hops from the hotspot to: $(jq -r '[.networks[] | select(. != "*")] | join(", ")' <<<"$cs")" \
+      || warn "glassdash-cloudwifi not running: in the truck the Pi stays on its hotspot and won't sync (sudo glassdash-cloud setup)"
+  fi
+fi
+
+# ---------------------------------------------------------------------------------------------
 head_ "Key-off shutdown"
 if systemctl is-enabled -q glassdash-powerwatch.service 2>/dev/null; then
   pass "enabled (powers off ${IDLE_S:-180} s after the truck bus goes quiet)"

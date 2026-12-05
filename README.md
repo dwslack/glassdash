@@ -100,6 +100,7 @@ What's planned next, in priority order: [docs/roadmap.md](docs/roadmap.md).
 
 - **iPad app:** add the dash to the iPad's Home Screen and it runs full screen, opens before the Pi is up ("Waiting for the truck") and reconnects by itself. Setup: [docs/pi-setup.md](docs/pi-setup.md), section 7b.
 - **Dashcam:** loop recording from a Pi camera or USB webcam, keeping the clips around hard braking; play and download them on the iPad. What to buy and setup: [docs/dashcam.md](docs/dashcam.md).
+- **Cloud sync:** on your home WiFi (and optionally over a USB LTE modem with a small data plan), copy drives, fill-ups, service, health, codes and saved dashcam clips to your own Supabase project, and see them anywhere in a small dashboard. Off by default: [docs/cloud-sync.md](docs/cloud-sync.md).
 - **Remote check-in:** a "Truck parked" notification on your phone after each drive (where, battery, distance) and alerts while someone else is driving, plus a live status page over Tailscale. Off by default: [docs/remote-checkin.md](docs/remote-checkin.md).
 
 ## Run it

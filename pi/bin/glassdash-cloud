@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Copy trips, fill-ups, service, health and (optionally) dashcam clips to your own Supabase project
+# whenever the Pi is on a WiFi you list (home, the shop). Off until you run setup. Details:
+# docs/cloud-sync.md.
+#
+#   sudo glassdash-cloud setup     ask for the project URL, key, the Pi's login and your WiFi names
+#   glassdash-cloud status         on/off, network, last sync, what's waiting
+#   glassdash-cloud sync           sync now (even off the listed WiFi: for the bench)
+#   sudo glassdash-cloud off       turn it off (the settings file is kept as cloud.env.off)
+#   sudo glassdash-cloud cell APN [MB]   use a USB LTE modem too: small data only, MB a month (default 50)
+#   sudo glassdash-cloud cell off        stop using the modem
+#
+# The settings, password included, stay on the Pi in /etc/glassdash/cloud.env (root and dashd only).
+set -euo pipefail
+ENV=/etc/glassdash/cloud.env
+PORT=8000
+
+need_root() { [ "$(id -u)" = 0 ] || { echo "run with sudo: sudo glassdash-cloud $*" >&2; exit 1; }; }
+api() { curl -fsSk -m "${2:-15}" ${3:+-X "$3"} "https://localhost:$PORT$1" 2>/dev/null || curl -fsS -m "${2:-15}" ${3:+-X "$3"} "http://localhost:$PORT$1"; }
+cur() { [ -f "$ENV" ] && sed -n "s/^GLASSDASH_CLOUD_$1=//p" "$ENV" | tr -d '"' || true; }
+
+case "${1:-status}" in
+  setup)
+    need_root setup
+    [ -f "$ENV" ] || { [ -f "$ENV.off" ] && cp "$ENV.off" "$ENV"; } || true
+    echo "Cloud sync setup. Press Enter to keep the value in [brackets]."
+    echo "From Supabase: Project Settings > API (URL and the publishable/anon key), and the Pi's user"
+    echo "from Authentication > Users (see docs/cloud-sync.md)."
+    echo
+    ask() {  # name prompt [secret]
+      local old new; old="$(cur "$1")"
+      if [ "${3:-}" = secret ]; then
+        read -r -s -p "$2 [${old:+set, hidden}]: " new; echo
+      else
+        read -r -p "$2 [$old]: " new
+      fi
+      printf '%s' "${new:-$old}"
+    }
+    URL="$(ask URL 'Project URL (https://<ref>.supabase.co)')"
+    KEY="$(ask KEY 'Publishable (anon) key')"
+    EMAIL="$(ask EMAIL "The Pi's login email")"
+    PASS="$(ask PASSWORD "The Pi's login password" secret)"
+    here="$(nmcli -t -f ACTIVE,SSID dev wifi list --rescan no 2>/dev/null | sed -n 's/^yes://p' | head -1 || true)"
+    [ -n "$here" ] && echo "This Pi is on WiFi: $here"
+    SSIDS="$(ask SSIDS 'WiFi names to sync on, comma separated (* = any network)')"
+    CLIPS="$(ask CLIPS 'Upload saved dashcam clips? 1 = yes, 0 = no')"
+    case "$URL" in https://*) ;; *) echo "the URL must start with https://" >&2; exit 1 ;; esac
+    [ -n "$KEY" ] && [ -n "$EMAIL" ] && [ -n "$PASS" ] && [ -n "$SSIDS" ] || { echo "all of URL, key, email, password and WiFi names are needed" >&2; exit 1; }
+    tmp="$(mktemp)"
+    {
+      echo "# glassdash cloud sync (glassdash-cloud setup). Holds a password: root and dashd only."
+      echo "GLASSDASH_CLOUD_URL=$URL"
+      echo "GLASSDASH_CLOUD_KEY=$KEY"
+      echo "GLASSDASH_CLOUD_EMAIL=$EMAIL"
+      echo "GLASSDASH_CLOUD_PASSWORD=$PASS"
+      echo "GLASSDASH_CLOUD_SSIDS=$SSIDS"
+      echo "GLASSDASH_CLOUD_CLIPS=${CLIPS:-0}"
+      echo "# 0 = leave GPS tracks out of the cloud copy of each drive"
+      echo "GLASSDASH_CLOUD_TRACKS=$(cur TRACKS | grep . || echo 1)"
+      echo "# In the truck: seconds after the engine stops before trying home WiFi (glassdash-cloudwifi)"
+      echo "CLOUD_WIFI_AFTER_S=$(sed -n 's/^CLOUD_WIFI_AFTER_S=//p' "$ENV" 2>/dev/null | grep . || echo 30)"
+    } >"$tmp"
+    install -m 640 -o root -g glassdash "$tmp" "$ENV"
+    rm -f "$tmp" "$ENV.off"
+    # Check the login now, so a typo shows up here and not silently later.
+    code="$(curl -s -m 15 -o /dev/null -w '%{http_code}' -X POST "$URL/auth/v1/token?grant_type=password" \
+      -H "apikey: $KEY" -H 'Content-Type: application/json' \
+      --data-binary @- <<<"$(python3 -c 'import json,sys; print(json.dumps({"email": sys.argv[1], "password": sys.argv[2]}))' "$EMAIL" "$PASS")" || true)"
+    if [ "$code" = 200 ]; then echo "Signed in to Supabase as $EMAIL: OK"
+    else echo "WARNING: Supabase sign-in answered HTTP ${code:-nothing}. Check the URL, key, email and password." >&2; fi
+    systemctl restart glassdash
+    # In the truck: hop from the iPad hotspot to home WiFi after key-off (glassdash-cloudwifi).
+    systemctl enable --now glassdash-cloudwifi.service >/dev/null 2>&1 || echo "note: glassdash-cloudwifi not installed; re-run setup.sh" >&2
+    echo "Saved. dashd restarted. In a few seconds: glassdash-cloud status   (or glassdash-cloud sync)"
+    ;;
+  off)
+    need_root off
+    [ -f "$ENV" ] && mv "$ENV" "$ENV.off"
+    systemctl disable --now glassdash-cloudwifi.service >/dev/null 2>&1 || true
+    systemctl restart glassdash
+    echo "cloud sync off (settings kept in $ENV.off; sudo glassdash-cloud setup turns it back on)"
+    ;;
+  cell)
+    need_root cell
+    [ -f "$ENV" ] || { echo "set up the sync first: sudo glassdash-cloud setup" >&2; exit 1; }
+    setvar() {  # name value: replace or add a line in cloud.env
+      if grep -q "^$1=" "$ENV"; then sed -i "s|^$1=.*|$1=$2|" "$ENV"; else echo "$1=$2" >>"$ENV"; fi
+    }
+    if [ "${2:-}" = off ]; then
+      setvar GLASSDASH_CLOUD_CELL 0
+      nmcli connection modify glassdash-lte connection.autoconnect no 2>/dev/null || true
+      nmcli connection down glassdash-lte 2>/dev/null || true
+      systemctl restart glassdash
+      echo "cellular off: the modem stays disconnected; the sync uses WiFi only"
+      exit 0
+    fi
+    APN="${2:-}"; MB="${3:-50}"
+    [ -n "$APN" ] || { echo "usage: sudo glassdash-cloud cell APN [MB a month]   (the APN comes with the SIM's plan)" >&2; exit 2; }
+    case "$MB" in ''|*[!0-9.]*) echo "MB must be a number" >&2; exit 2 ;; esac
+    # ModemManager drives USB LTE modems (sticks and M.2/mPCIe in a USB case); usb-modeswitch flips
+    # sticks that first show up as a CD drive.
+    apt-get install -y -q --no-install-recommends modemmanager usb-modeswitch
+    systemctl enable --now ModemManager
+    for _ in $(seq 1 20); do mmcli -L 2>/dev/null | grep -q /Modem/ && break; sleep 2; done
+    mmcli -L 2>/dev/null | grep -q /Modem/ || echo "WARNING: no modem found yet. Plug it in; it connects by itself once it shows in: mmcli -L" >&2
+    nmcli connection delete glassdash-lte >/dev/null 2>&1 || true
+    # Metered, and a higher route metric than WiFi (600), so WiFi is used whenever both are up.
+    nmcli connection add type gsm ifname '*' con-name glassdash-lte apn "$APN" \
+      connection.autoconnect yes connection.metered yes ipv4.route-metric 900 ipv6.route-metric 900 >/dev/null
+    setvar GLASSDASH_CLOUD_CELL 1
+    setvar GLASSDASH_CLOUD_CELL_MB "$MB"
+    grep -q '^GLASSDASH_CLOUD_CELL_TRACKS=' "$ENV" || setvar GLASSDASH_CLOUD_CELL_TRACKS 0
+    nmcli connection up glassdash-lte >/dev/null 2>&1 && echo "modem connected" || echo "modem not connected yet (no SIM, no signal, or wrong APN): glassdash-cloud status"
+    systemctl restart glassdash
+    echo "cellular on: small data over the modem, at most $MB MB a month; clips and tracks wait for WiFi"
+    ;;
+  sync)
+    api /api/cloud/sync 600 POST | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+if r.get("ok"):
+    sent = r.get("sent") or {}
+    print("Synced: " + (", ".join(f"{v} {k}" for k, v in sent.items()) or "nothing new"))
+else:
+    print("Not synced: " + r.get("error", "?")); sys.exit(1)'
+    ;;
+  status)
+    api /api/cloud 10 | python3 -c "$(cat <<'PY'
+import json, sys, time
+s = json.load(sys.stdin)
+ago = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "never"
+if not s.get("enabled"):
+    print("Cloud sync: off (" + ", ".join(s.get("missing") or []) + " not set; sudo glassdash-cloud setup)")
+    sys.exit(0)
+here = s.get("network") or "no WiFi"
+print("Cloud sync: on, to %s as device %r" % (s["project"], s["device"]))
+via = {"wifi": ", syncing here", "cell": "; syncing over cellular"}.get(s.get("via"), "")
+print("Networks:   %s   (now: %s%s)" % (", ".join(s["networks"]) or "none", here, via))
+print("Last sync:  " + ago(s.get("last_ok_ts")) + ("   last error: " + s["last_error"] if s.get("last_error") else ""))
+p = s.get("pending") or {}
+print("Waiting:    " + (", ".join("%s %s" % (v, k) for k, v in p.items() if v) or "nothing"))
+print("Clips:      %s; GPS tracks %s" % ("saved clips upload" if s["clips"] else "off", "included" if s["tracks"] else "left out"))
+c = s.get("cell") or {}
+if c.get("on"):
+    print("Cellular:   on, %s of %g MB this month (sync only)%s" % (c.get("used_mb", "?"), c["cap_mb"], "; tracks too" if c.get("tracks") else ""))
+else:
+    print("Cellular:   off (sudo glassdash-cloud cell APN)")
+PY
+)"
+    if command -v mmcli >/dev/null && mmcli -L 2>/dev/null | grep -q /Modem/; then
+      m=$(mmcli -L | grep -o '/Modem/[0-9]*' | head -1 | tr -dc 0-9)
+      mmcli -m "$m" 2>/dev/null | grep -E 'state|signal quality|operator name|access tech' | grep -v 'power state' | sed 's/^ *| */            modem /' | head -4
+      dev=$(nmcli -t -f DEVICE,TYPE dev | sed -n 's/:gsm$//p' | head -1)
+      ifc=$(nmcli -g GENERAL.IP-IFACE dev show "$dev" 2>/dev/null | head -1)
+      [ -n "$ifc" ] && [ -e "/sys/class/net/$ifc" ] && echo "            modem total since boot (everything, not just sync): $(( ($(cat /sys/class/net/$ifc/statistics/rx_bytes) + $(cat /sys/class/net/$ifc/statistics/tx_bytes)) / 1000000 )) MB"
+    fi
+    ;;
+  *)
+    echo "usage: glassdash-cloud setup|status|sync|off|cell APN [MB]|cell off" >&2
+    exit 2
+    ;;
+esac

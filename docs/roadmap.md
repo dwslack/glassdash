@@ -75,6 +75,14 @@ A Tow view already existed (trans temp first, auto-switch when the trans heats).
 - View it from a phone away from the truck. Needs a small relay or push service, since the Pi is behind NAT. Must be opt-in and off by default.
 - Low-voltage alert while parked, if the Pi is awake.
 
+### 2.7 Cloud sync
+**Built** (this PR): see [docs/cloud-sync.md](cloud-sync.md).
+- On a listed WiFi (home, the shop), copy new drives, fill-ups, service, engine starts, health, codes and saved dashcam clips to a dedicated Supabase project. A ledger on the Pi makes cut-off uploads resume with no duplicates.
+- In the truck, hop from the iPad hotspot to home WiFi after key-off (`glassdash-cloudwifi`).
+- Optional USB LTE modem: small data over cellular under a monthly cap; clips and tracks wait for WiFi.
+- The Pi's login can only insert (Row Level Security); a read-only login for the dashboard (`cloud/dashboard.html`).
+- Still to do: try it on the Pi and in the truck; check how long a sync takes in the key-off window; pick the modem and plan.
+
 ## 3. Polish
 
 ### 3.1 iPad web app

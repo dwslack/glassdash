@@ -108,6 +108,7 @@ class Trip:
 
 class TripLog:
     def __init__(self, db_path: Path | str):
+        self.db_path = db_path
         if str(db_path) != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(db_path), check_same_thread=False)

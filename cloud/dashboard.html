@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Truck — cloud copy</title>
+<!--
+  glassdash cloud dashboard: reads what the Pi synced to your Supabase project (docs/cloud-sync.md).
+  One file, no build. Open it in any browser (double-click it on the Mac, or host it anywhere).
+  It asks once for the project URL and publishable key (kept in this browser only), then for your
+  viewer login. Row Level Security means only a 'viewer' login can read anything.
+-->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#0f1214; --card:#181c1f; --line:#2a3035; --text:#e8eaec; --dim:#9aa3ab; --accent:#4fb3ff; --ok:#3ecf8e; --warn:#f5b341; --bad:#ff5c5c; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f4f5f6; --card:#fff; --line:#dde1e4; --text:#16191c; --dim:#5d666e; --accent:#0a6fc2; --ok:#16855a; --warn:#a86500; --bad:#c62828; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:1000; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  header .dim { font-size:13px; }
+  main { max-width:1200px; margin:0 auto; padding:16px 20px 60px; }
+  .dim { color:var(--dim); }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin-bottom:18px; }
+  .tile, .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .tile .k { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; }
+  .tile .v { font-size:24px; font-weight:600; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .tile .s { font-size:13px; color:var(--dim); }
+  .card { margin-bottom:18px; }
+  .card h2 { font-size:15px; margin:0 0 10px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media (max-width: 860px) { .grid2 { grid-template-columns:1fr; } }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); font-size:14px; white-space:nowrap; }
+  th { color:var(--dim); font-weight:500; font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+  td.num, th.num { text-align:right; }
+  tbody tr.pick { cursor:pointer; }
+  tbody tr.pick:hover, tbody tr.sel { background:color-mix(in srgb, var(--accent) 12%, transparent); }
+  .scroll { overflow-x:auto; max-height:420px; overflow-y:auto; }
+  #map { height:360px; border-radius:8px; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; border:1px solid currentColor; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  form { max-width:420px; margin:60px auto; }
+  form label { display:block; font-size:13px; color:var(--dim); margin:12px 0 4px; }
+  input { width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; }
+  button { padding:8px 14px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; margin-top:16px; width:100%; }
+  .err { color:var(--bad); margin-top:10px; min-height:1.2em; }
+  ul.plain { margin:0; padding-left:18px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Truck <span class="dim" id="sub"></span></h1>
+  <span class="dim" id="who"></span>
+  <button id="reload" hidden>Refresh</button>
+  <button id="out" hidden>Sign out</button>
+</header>
+<main id="app"></main>
+
+<template id="login">
+  <form id="f">
+    <h2>Sign in</h2>
+    <p class="dim">Your viewer login for the truck's Supabase project.</p>
+    <div id="proj">
+      <label>Project URL</label><input name="url" placeholder="https://xxxx.supabase.co" autocomplete="off">
+      <label>Publishable (anon) key</label><input name="key" autocomplete="off">
+    </div>
+    <label>Email</label><input name="email" type="email" autocomplete="username">
+    <label>Password</label><input name="password" type="password" autocomplete="current-password">
+    <button class="primary">Sign in</button>
+    <div class="err" id="err"></div>
+    <p class="dim" style="font-size:13px">The URL and key stay in this browser. <a href="#" id="forget">Change project</a></p>
+  </form>
+</template>
+
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const $ = (s, el = document) => el.querySelector(s);
+const app = $("#app");
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDate = (t) => t ? new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+const fmtDay = (t) => t ? new Date(t).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" }) : "—";
+const n = (v, d = 0) => v == null ? "—" : Number(v).toLocaleString([], { maximumFractionDigits: d, minimumFractionDigits: d });
+const dur = (s) => s == null ? "—" : `${Math.floor(s / 3600) ? Math.floor(s / 3600) + " h " : ""}${Math.round((s % 3600) / 60)} min`;
+
+// Project settings: from #url=...&key=... once (handy for a bookmark), else this browser's storage.
+const hash = new URLSearchParams(location.hash.slice(1));
+if (hash.get("url") && hash.get("key")) {
+  localStorage.setItem("gd_cloud", JSON.stringify({ url: hash.get("url"), key: hash.get("key") }));
+  history.replaceState(null, "", location.pathname);
+}
+let proj = JSON.parse(localStorage.getItem("gd_cloud") || "null");
+let sb = proj ? createClient(proj.url, proj.key) : null;
+
+async function start() {
+  const { data } = sb ? await sb.auth.getSession() : { data: {} };
+  if (data?.session) return show(data.session);
+  login();
+}
+
+function login() {
+  $("#reload").hidden = $("#out").hidden = true;
+  $("#who").textContent = "";
+  app.innerHTML = "";
+  app.append($("#login").content.cloneNode(true));
+  if (proj) $("#proj").hidden = true;
+  $("#forget").onclick = (e) => { e.preventDefault(); localStorage.removeItem("gd_cloud"); proj = sb = null; $("#proj").hidden = false; };
+  $("#f").onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    if (!proj) {
+      const url = String(fd.get("url")).trim().replace(/\/$/, ""), key = String(fd.get("key")).trim();
+      if (!/^https:\/\//.test(url) || !key) return ($("#err").textContent = "Project URL and key are needed.");
+      proj = { url, key };
+      localStorage.setItem("gd_cloud", JSON.stringify(proj));
+      sb = createClient(url, key);
+    }
+    const { data, error } = await sb.auth.signInWithPassword({ email: fd.get("email"), password: fd.get("password") });
+    if (error) return ($("#err").textContent = error.message);
+    show(data.session);
+  };
+}
+
+$("#out").onclick = async () => { await sb.auth.signOut(); login(); };
+$("#reload").onclick = () => sb.auth.getSession().then(({ data }) => data.session ? show(data.session) : login());
+
+let map, line;
+
+async function show(session) {
+  $("#who").textContent = session.user.email;
+  $("#reload").hidden = $("#out").hidden = false;
+  app.innerHTML = `<p class="dim">Loading…</p>`;
+  const q = (t, f) => f(sb.from(t).select("*")).then(({ data, error }) => { if (error) throw error; return data; });
+  let trips, tags, fills, service, starts, snaps, clips;
+  try {
+    [trips, tags, fills, service, starts, snaps, clips] = await Promise.all([
+      q("trips", (x) => x.order("start_ts", { ascending: false }).limit(300)),
+      q("latest_trip_tags", (x) => x),
+      q("fillups", (x) => x.order("ts", { ascending: false }).limit(100)),
+      q("service_log", (x) => x.order("ts", { ascending: false }).limit(100)),
+      q("engine_starts", (x) => x.order("ts", { ascending: false }).limit(30)),
+      q("latest_snapshots", (x) => x),
+      q("dashcam_clips", (x) => x.order("ts", { ascending: false }).limit(50)),
+    ]);
+  } catch (e) {
+    app.innerHTML = `<div class="card"><h2>Couldn't read the data</h2><p class="bad">${esc(e.message)}</p></div>`;
+    return;
+  }
+  if (!trips.length && !snaps.length && !fills.length) {
+    app.innerHTML = `<div class="card"><h2>Nothing here yet</h2><p class="dim">Either the Pi hasn't synced yet (run <code>glassdash-cloud status</code> on the Pi), or this login isn't a viewer: see docs/cloud-sync.md, step 3.</p></div>`;
+    return;
+  }
+  const tagOf = Object.fromEntries(tags.map((t) => [t.device + t.start_ts, t]));
+  const snap = Object.fromEntries(snaps.map((s) => [s.kind, s]));
+  const synced = [trips[0]?.synced_at, ...snaps.map((s) => s.synced_at)].filter(Boolean).sort().pop();
+  $("#sub").textContent = synced ? `· last synced ${fmtDate(synced)}` : "";
+
+  // ---- tiles ----
+  const maint = snap.maintenance?.data, health = snap.health?.data, dtc = snap.dtc?.data, status = snap.status?.data;
+  const r = maint?.readings || {};
+  const now = Date.now(), d30 = now - 30 * 864e5;
+  const recent = trips.filter((t) => Date.parse(t.start_ts) >= d30);
+  const km30 = recent.reduce((a, t) => a + (t.distance_km || 0), 0), l30 = recent.reduce((a, t) => a + (t.fuel_l || 0), 0);
+  const mil = dtc?.mil;
+  const codes = Object.values(dtc?.read?.ecus || {}).flatMap((e) => [...(e.stored || []), ...(e.pending || []), ...(e.permanent || [])]);
+  const drifting = (health?.measures || []).filter((m) => m.status === "drifting" || m.limit_hit);
+  const due = maint?.maintenance?.due || [];
+  app.innerHTML = `
+    <div class="tiles">
+      <div class="tile"><div class="k">Odometer</div><div class="v">${n(r.odometer_km)} km</div><div class="s">${n(r.engine_hours, 1)} engine h</div></div>
+      <div class="tile"><div class="k">Last 30 days</div><div class="v">${n(km30)} km</div><div class="s">${recent.length} drives · ${km30 >= 5 ? n(l30 / km30 * 100, 1) + " L/100 km" : "—"}</div></div>
+      <div class="tile"><div class="k">Check engine</div><div class="v ${mil?.mil ? "bad" : "ok"}">${mil == null ? "—" : mil.mil ? "ON" : "Off"}</div><div class="s">${codes.length ? esc(codes.map((c) => c.code).join(", ")) : snap.dtc ? "no codes at " + fmtDay(snap.dtc.ts) : "not read yet"}</div></div>
+      <div class="tile"><div class="k">Service</div><div class="v ${maint?.maintenance?.overdue ? "bad" : due.length ? "warn" : "ok"}">${maint ? (maint.maintenance.overdue ? maint.maintenance.overdue + " overdue" : due.length ? due.length + " due soon" : "OK") : "—"}</div><div class="s">${esc(due.slice(0, 2).map((d) => d.name).join(", "))}</div></div>
+      <div class="tile"><div class="k">Health</div><div class="v ${drifting.length ? "warn" : "ok"}">${health ? (drifting.length ? drifting.length + " drifting" : "Normal") : "—"}</div><div class="s">${health ? health.drives + " drives of baseline" : ""}</div></div>
+      <div class="tile"><div class="k">Parked at</div><div class="v" style="font-size:16px">${status?.location ? `<a href="${esc(status.location.link)}" target="_blank" rel="noopener">Open map</a>` : "—"}</div><div class="s">${status?.battery_v ? "battery " + n(status.battery_v.value, 1) + " V at key-off" : ""}</div></div>
+    </div>
+
+    <div class="card"><h2>Drives</h2>
+      <div class="grid2">
+        <div class="scroll"><table><thead><tr><th>Start</th><th class="num">km</th><th class="num">L/100</th><th class="num">Time</th><th class="num">Score</th><th>Tag</th></tr></thead><tbody id="trips"></tbody></table></div>
+        <div><div id="map"></div><div class="dim" id="tripinfo" style="margin-top:8px;font-size:13px">Pick a drive to see its route.</div></div>
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card"><h2>Fill-ups</h2><div class="scroll"><table><thead><tr><th>Date</th><th class="num">Litres</th><th class="num">$/L</th><th class="num">Odometer</th><th>Full</th></tr></thead><tbody>
+        ${fills.map((f) => `<tr><td>${fmtDay(f.ts)}</td><td class="num">${n(f.litres, 1)}</td><td class="num">${f.price_per_l == null ? "—" : n(f.price_per_l, 3)}</td><td class="num">${n(f.odometer_km)}</td><td>${f.full_tank ? "yes" : "partial"}</td></tr>`).join("") || `<tr><td colspan="5" class="dim">None yet</td></tr>`}
+      </tbody></table></div></div>
+      <div class="card"><h2>Service due</h2>
+        ${maint ? `<table><thead><tr><th>Item</th><th>Status</th><th class="num">Left</th></tr></thead><tbody>
+          ${(maint.items || []).map((i) => `<tr><td>${esc(i.name)}</td><td><span class="badge ${i.status === "overdue" ? "bad" : i.status === "soon" ? "warn" : i.status === "ok" ? "ok" : "dim"}">${esc(i.status)}</span></td><td class="num">${esc(left(i.left))}</td></tr>`).join("")}
+        </tbody></table>` : `<p class="dim">Not synced yet.</p>`}
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div class="card"><h2>Service history</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Item</th><th class="num">Odometer</th><th class="num">Cost</th><th>Note</th></tr></thead><tbody>
+        ${service.map((s) => `<tr><td>${fmtDay(s.ts)}</td><td>${esc(s.item)}</td><td class="num">${n(s.odometer_km)}</td><td class="num">${s.cost == null ? "—" : n(s.cost, 2)}</td><td>${esc(s.note)}</td></tr>`).join("") || `<tr><td colspan="5" class="dim">None yet</td></tr>`}
+      </tbody></table></div></div>
+      <div class="card"><h2>Health</h2>
+        ${drifting.length ? `<ul class="plain">${drifting.map((m) => `<li><b>${esc(m.label)}</b>: <span class="warn">${esc(m.why)}</span></li>`).join("")}</ul>` : `<p class="dim">${health ? "Nothing drifting from the truck's normal." : "Not synced yet."}</p>`}
+        <h2 style="margin-top:14px">Engine starts</h2>
+        <div class="scroll" style="max-height:200px"><table><thead><tr><th>When</th><th class="num">Rest V</th><th class="num">Lowest V</th><th class="num">Crank s</th></tr></thead><tbody>
+          ${starts.map((s) => `<tr><td>${fmtDate(s.ts)}</td><td class="num">${n(s.rest_v, 1)}</td><td class="num ${s.min_v != null && s.min_v < 9.6 ? "warn" : ""}">${n(s.min_v, 1)}</td><td class="num">${n(s.crank_s, 1)}</td></tr>`).join("") || `<tr><td colspan="4" class="dim">None yet</td></tr>`}
+        </tbody></table></div>
+      </div>
+    </div>
+
+    <div class="card"><h2>Dashcam clips</h2>
+      ${clips.length ? `<table><thead><tr><th>Clip</th><th>When</th><th class="num">Size</th><th></th></tr></thead><tbody>
+        ${clips.map((c, i) => `<tr><td>${esc(c.name)}</td><td>${fmtDate(c.ts)}</td><td class="num">${n(c.bytes / 1048576, 1)} MB</td><td><button data-clip="${i}">Play</button></td></tr>`).join("")}
+      </tbody></table><video id="player" controls playsinline style="width:100%;max-height:420px;margin-top:10px" hidden></video>`
+      : `<p class="dim">No clips uploaded (only saved clips go up, and only with GLASSDASH_CLOUD_CLIPS=1).</p>`}
+    </div>`;
+
+  // ---- drives + map ----
+  const tbody = $("#trips");
+  tbody.innerHTML = trips.map((t, i) => {
+    const tag = tagOf[t.device + t.start_ts];
+    const s = t.score?.score;
+    return `<tr class="pick" data-i="${i}"><td>${fmtDate(t.start_ts)}${t.trailer ? ` <span class="badge dim">towing</span>` : ""}</td><td class="num">${n(t.distance_km, 1)}</td><td class="num">${n(t.l_per_100km, 1)}</td><td class="num">${dur(t.moving_s + t.idle_s)}</td><td class="num ${s == null ? "" : s >= 85 ? "ok" : s >= 70 ? "warn" : "bad"}">${s == null ? "—" : n(s)}</td><td>${tag ? (tag.business ? `<span class="badge">business</span> ${esc(tag.purpose)}` : "personal") : ""}</td></tr>`;
+  }).join("");
+  if (map) { map.remove(); map = null; }
+  map = L.map("map").setView([54, -122], 5);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap contributors" }).addTo(map);
+  const tracks = {};
+  const pick = async (i) => {
+    const t = trips[i];
+    const id = t.device + t.start_ts;
+    if (!(id in tracks)) {
+      const { data } = await sb.from("trip_tracks").select("track").eq("device", t.device).eq("start_ts", t.start_ts).maybeSingle();
+      tracks[id] = data?.track || null;
+    }
+    t.track = tracks[id];
+    tbody.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("sel", tr.dataset.i == i));
+    if (line) line.remove();
+    if (t.track?.length > 1) {
+      line = L.polyline(t.track, { color: "#4fb3ff", weight: 4 }).addTo(map);
+      map.fitBounds(line.getBounds(), { padding: [20, 20] });
+    }
+    const tag = tagOf[t.device + t.start_ts];
+    $("#tripinfo").innerHTML = `${fmtDate(t.start_ts)} to ${fmtDate(t.end_ts)} · ${n(t.distance_km, 1)} km · ${n(t.fuel_l, 1)} L · top ${n(t.max_speed)} km/h`
+      + (tag?.start_label ? ` · ${esc(tag.start_label)} → ${esc(tag.end_label)}` : "")
+      + (t.track ? "" : " · no GPS track yet (tracks wait for WiFi, or are off on the Pi)")
+      + (t.score ? ` · ${t.score.harsh_brakes} hard stops, ${t.score.harsh_accels} hard starts` : "");
+  };
+  tbody.onclick = (e) => { const tr = e.target.closest("tr[data-i]"); if (tr) pick(+tr.dataset.i); };
+  if (trips.length) pick(0);
+
+  app.querySelectorAll("button[data-clip]").forEach((b) => b.onclick = async () => {
+    const c = clips[+b.dataset.clip];
+    const { data, error } = await sb.storage.from("dashcam").createSignedUrl(c.path, 3600);
+    if (error) return alert(error.message);
+    const v = $("#player"); v.hidden = false; v.src = data.signedUrl; v.play();
+  });
+}
+
+function left(l) {
+  if (!l) return "—";
+  const parts = [];
+  if (l.km != null) parts.push(`${n(l.km)} km`);
+  if (l.hours != null) parts.push(`${n(l.hours, 1)} h`);
+  if (l.days != null) parts.push(`${n(l.days)} days`);
+  return parts.join(" / ") || "—";
+}
+
+const s = document.createElement("script");
+s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+s.onload = start;
+document.head.append(s);
+</script>
+</body>
+</html>

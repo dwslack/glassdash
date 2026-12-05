@@ -18,6 +18,7 @@ import uvicorn
 from .body import BodyDecoder, BodyListener
 from .bus import SignalBus
 from .checkin import CheckIn
+from .cloud import CloudSync, Snapshot
 from .dashcam import Dashcam, pick_dir
 from .diag import Diagnostics
 from .health import HealthLog, HealthRecorder, seed_sim_history
@@ -77,6 +78,24 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
     # writes it to Settings, which it shares with the real truck.
     upkeep = Upkeep(sig, trip_log.db, settings, apply_cal=source != "sim",
                     places_db=(nav_dir if nav_dir is not None else data_dir / "nav") / "places.db", favorites=favorites)
+
+    # Cloud sync: off unless /etc/glassdash/cloud.env is set up, and never from the sim's trip log.
+    def snapshots() -> list[Snapshot]:
+        out = []
+        diag = getattr(app.state, "diag", None)
+        last_read = diag.last_read if diag is not None else None
+        if sig.mil is not None or last_read is not None:  # None = ECM asleep (key off): nothing new
+            out.append(Snapshot("dtc", {"mil": sig.mil, "read": last_read}))
+        out.append(Snapshot("maintenance", {**upkeep.summary(), "items": upkeep.maint.items()}))
+        out.append(Snapshot("health", {k: v for k, v in health.report().items() if k != "in_drive"}))
+        st = {k: v for k, v in checkin.status().items() if k not in ("ts", "push", "speed", "running")}
+        out.append(Snapshot("status", st, min_every_s=900))
+        return out
+
+    def saved_clips():
+        return [(c["name"], dashcam.saved_dir / c["name"]) for c in dashcam.clips() if c["kind"] == "saved"]
+
+    cloud = CloudSync(trip_log.db_path, snapshots=snapshots, clips=saved_clips) if source != "sim" else None
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -161,6 +180,8 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         health.request = poller.request  # fast voltage polls while cranking, Mode 06 misfire counts
         tasks.append(asyncio.create_task(health.run(stop)))
         tasks.append(asyncio.create_task(upkeep.meter.run(stop)))
+        if cloud is not None:
+            tasks.append(asyncio.create_task(cloud.run(stop)))
         try:
             yield
         finally:
@@ -175,7 +196,8 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
 
     app = create_app(sig, lifespan=lifespan, frontend_dist=ROOT / "frontend" / "dist", track=track, trips=trip_log, pids=pids,
                      settings=settings, map_dir=data_dir, profile=profile, tap=tap, checkin=checkin,
-                     dashcam=dashcam, upkeep=upkeep, scores=scores, health=health, trailers=Trailers(data_dir / "trailers.json"))
+                     dashcam=dashcam, upkeep=upkeep, scores=scores, health=health, trailers=Trailers(data_dir / "trailers.json"),
+                     cloud=cloud)
     if pi_voice is not None:
         from .pivoice import PiVoice
         app.state.pivoice = PiVoice(data_dir, **pi_voice)
