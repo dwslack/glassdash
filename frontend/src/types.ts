@@ -12,7 +12,7 @@ export interface TripLive {
   counters: Record<string, TripTotals & { since_ts: number }>;
 }
 export interface TripRecord extends TripTotals {
-  id: number; start_ts: number; end_ts: number | null; max_speed: number; track?: [number, number][];
+  id: number; start_ts: number; end_ts: number | null; max_speed: number; track?: [number, number][]; trailer?: string;
 }
 
 export interface Snapshot {
@@ -36,7 +36,11 @@ export interface NavState {
   remaining_m: number; remaining_s: number; eta_ts: number; off_m: number;
   speak: { id: number; text: string };
   route_id: number; rerouting: boolean; error: string;
+  towing?: boolean;
+  grade?: { now: number | null; hill: (Hill & { in_m: number; left_m: number }) | null } | null;
 }
+
+export interface Hill { kind: "descent" | "climb"; start_m: number; end_m: number; length_m: number; change_m: number; avg_pct: number; max_pct: number; }
 
 export interface Body {
   door_driver?: boolean; door_passenger?: boolean; door_rear_left?: boolean; door_rear_right?: boolean;

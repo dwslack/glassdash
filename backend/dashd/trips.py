@@ -18,6 +18,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from .bus import SignalBus
 from .fuel import fuel_lph
@@ -42,7 +43,8 @@ create table if not exists trips (
   moving_s real not null default 0,
   idle_s real not null default 0,
   max_speed real not null default 0,
-  track text not null default '[]'
+  track text not null default '[]',
+  trailer text not null default ''
 );
 create table if not exists counters (
   name text primary key,
@@ -101,6 +103,7 @@ class Trip:
     totals: Totals = field(default_factory=Totals)
     max_speed: float = 0.0
     track: list[list[float]] = field(default_factory=list)
+    trailer: str = ""  # name of the trailer towed on this drive, "" = none
 
 
 class TripLog:
@@ -110,6 +113,8 @@ class TripLog:
         self.db = sqlite3.connect(str(db_path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        if "trailer" not in {r[1] for r in self.db.execute("pragma table_info(trips)")}:  # logs from before towing
+            self.db.execute("alter table trips add column trailer text not null default ''")
         self.db.execute("update trips set end_ts = last_ts where end_ts is null")
         for name in COUNTERS:
             self.db.execute("insert or ignore into counters (name, since_ts) values (?, ?)", (name, time.time()))
@@ -125,9 +130,10 @@ class TripLog:
     def save(self, trip: Trip, end: bool = False) -> None:
         t = trip.totals
         self.db.execute(
-            "update trips set last_ts=?, end_ts=?, distance_km=?, fuel_l=?, moving_s=?, idle_s=?, max_speed=?, track=? where id=?",
+            "update trips set last_ts=?, end_ts=?, distance_km=?, fuel_l=?, moving_s=?, idle_s=?, max_speed=?, track=?, "
+            "trailer=? where id=?",
             (trip.last_ts, trip.last_ts if end else None, t.distance_km, t.fuel_l, t.moving_s, t.idle_s,
-             trip.max_speed, json.dumps(trip.track), trip.id),
+             trip.max_speed, json.dumps(trip.track), trip.trailer, trip.id),
         )
         for name, (_, c) in self.counters.items():
             self.db.execute("update counters set distance_km=?, fuel_l=?, moving_s=?, idle_s=? where name=?",
@@ -148,7 +154,7 @@ class TripLog:
     def _row(r: sqlite3.Row, with_track: bool) -> dict:
         t = Totals(r["distance_km"], r["fuel_l"], r["moving_s"], r["idle_s"])
         out = {"id": r["id"], "start_ts": r["start_ts"], "end_ts": r["end_ts"],
-               "max_speed": round(r["max_speed"], 1), **t.summary()}
+               "max_speed": round(r["max_speed"], 1), "trailer": r["trailer"], **t.summary()}
         if with_track:
             out["track"] = json.loads(r["track"])
         return out
@@ -161,6 +167,16 @@ class TripLog:
         r = self.db.execute("select * from trips where id=?", (trip_id,)).fetchone()
         return self._row(r, True) if r else None
 
+    def economy(self, since_ts: float = 0.0) -> dict:
+        """Fuel economy towing vs. not, over drives since since_ts, so towing doesn't skew the everyday figure."""
+        out = {}
+        for key, where in (("towing", "trailer != ''"), ("solo", "trailer = ''")):
+            r = self.db.execute(f"select count(*) n, coalesce(sum(distance_km), 0) km, coalesce(sum(fuel_l), 0) l "
+                                f"from trips where {where} and start_ts >= ?", (since_ts,)).fetchone()
+            out[key] = {"drives": r["n"], "distance_km": round(r["km"], 1), "fuel_l": round(r["l"], 1),
+                        "l_per_100km": _economy(r["l"], r["km"])}
+        return out
+
     def delete(self, trip_id: int) -> bool:
         cur = self.db.execute("delete from trips where id=?", (trip_id,))
         self.db.commit()
@@ -170,8 +186,10 @@ class TripLog:
 class TripRecorder:
     """Watches the signal bus, integrates distance and fuel, publishes live trip state."""
 
-    def __init__(self, sig: SignalBus, log: TripLog, settings: Settings | None = None):
+    def __init__(self, sig: SignalBus, log: TripLog, settings: Settings | None = None,
+                 trailer: Callable[[], str] | None = None):
         self.sig = sig
+        self.trailer = trailer or (lambda: "")  # name of the trailer hitched up now
         self.log = log
         self.settings = settings or Settings(None)
         self.trip: Trip | None = None
@@ -215,6 +233,7 @@ class TripRecorder:
             for _, c in self.log.counters.values():
                 c.add(km, litres, dt, moving)
             self.trip.max_speed = max(self.trip.max_speed, speed)
+            self.trip.trailer = self.trailer() or self.trip.trailer  # picked mid-drive still counts
             self.trip.last_ts = now
             self._add_track_point()
             if now - self._last_checkpoint >= CHECKPOINT_S:

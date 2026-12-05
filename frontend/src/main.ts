@@ -2,11 +2,13 @@ import "./style.css";
 import { mountAlerts } from "./alerts";
 import { mountClips } from "./clips";
 import { mountDiag } from "./diag";
+import { mountFuel } from "./fuelPage";
 import { mountHome } from "./home";
 import { mountLearn } from "./learn";
 import { mountMap } from "./map";
 import { forceNight, mountNight } from "./night";
 import { loadSettings } from "./settings";
+import { mountService } from "./servicePage";
 import { mountSettings } from "./settingsPage";
 import { mockStream } from "./mock";
 import { mountTrips } from "./trips";
@@ -43,10 +45,12 @@ mountSettings(document.getElementById("settings")!);
 const learn = mountLearn(document.getElementById("learn")!);
 const home = mountHome(document.getElementById("home")!, toast);
 const clips = mountClips(document.getElementById("clips")!, document.getElementById("rec") as HTMLButtonElement, toast);
+const fuel = mountFuel(document.getElementById("fuel")!, toast);
+const service = mountService(document.getElementById("service")!, toast);
 loadSettings();
 let lastGps = 0;
 
-// Views: #dash (default), #home (launcher + sim scenarios), #truck, #trips, #diag, #settings. The dash keeps updating while hidden so the map is current on return.
+// Views: #dash (default), #home (launcher + sim scenarios), #truck, #trips, #fuel, #service, #diag, #settings. The dash keeps updating while hidden so the map is current on return.
 const views: Record<string, { el: HTMLElement; onShow?: () => void }> = {
   dash: { el: document.getElementById("app")! },
   home: { el: document.getElementById("home")!, onShow: home.show },
@@ -56,6 +60,8 @@ const views: Record<string, { el: HTMLElement; onShow?: () => void }> = {
   settings: { el: document.getElementById("settings")!, onShow: loadSettings },
   learn: { el: document.getElementById("learn")!, onShow: learn.show },
   clips: { el: document.getElementById("clips")!, onShow: clips.show },
+  fuel: { el: document.getElementById("fuel")!, onShow: fuel.show },
+  service: { el: document.getElementById("service")!, onShow: service.show },
 };
 function route() {
   const name = location.hash.slice(1) in views ? location.hash.slice(1) : "dash";

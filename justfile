@@ -162,10 +162,17 @@ nav-data +regions="bc": nav-setup
     else
       pbf="${files[0]}"
     fi
-    (cd backend && "{{py}}" -m dashd.nav.build "../$pbf" ../data/nav)
+    (cd backend && "{{py}}" -m dashd.nav.build "../$pbf" ../data/nav --elevation ../data/elevation)
     rm -f data/nav/osm/merged.osm.pbf
     echo "$ids" >data/nav/regions.txt
     du -sh data/nav/tiles.tar data/nav/places.db
+
+# Elevation for grade warnings and hill-aware truck routing (run before nav-data, then nav-data again).
+# Downloads 30 m SRTM tiles for southern BC (~770 MB, kept on the Mac in data/elevation) and makes
+# 90 m copies for the Pi in data/nav/dem (~75 MB). Widen with: just nav-elevation 48.2,-139,60,-114
+# (south,west,north,east; BC + Alberta: just nav-elevation 48.2,-139,60,-110)
+nav-elevation bbox="48.2,-126,51.5,-114": check-venv
+    cd backend && "{{py}}" -m dashd.nav.elevation --bbox {{bbox}} ../data/elevation ../data/nav/dem
 
 # HTTPS for the dash: the iPad only lets a page use the microphone over HTTPS.
 # Needs mkcert (brew install mkcert). Re-run if the Mac's name changes. Then restart dashd.
@@ -192,7 +199,7 @@ pi-push host="pi@glassdash.local":
     #!/usr/bin/env bash
     set -euo pipefail
     # The Pi keeps two copies of the map data (~/glassdash/data, then /var/lib/glassdash after setup.sh).
-    need=$(python3 -c 'import os; print(sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk("data") if "/tls" not in r and "/osm" not in r for f in fs if not f.endswith(".osm.pbf")) // 1024)')
+    need=$(python3 -c 'import os; print(sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk("data") if "/tls" not in r and "/osm" not in r and "/elevation" not in r for f in fs if not f.endswith(".osm.pbf")) // 1024)')
     free=$(ssh "{{host}}" "df -Pk ~ | awk 'NR==2 {print \$4}'" 2>/dev/null || echo "")
     if [ -n "$free" ] && [ "$free" -lt $((need * 2 + 4 * 1024 * 1024)) ]; then
       echo "warning: the Pi has $((free / 1024)) MB free; the map/nav data here is $((need / 1024)) MB and the Pi keeps it twice" >&2
@@ -200,4 +207,4 @@ pi-push host="pi@glassdash.local":
       read -r -p "push anyway? [y/N] " ok; [ "$ok" = y ] || exit 1
     fi
     rsync -av --exclude .git/ --exclude .venv/ --exclude frontend/node_modules/ --exclude frontend/dist/ \
-      --exclude 'data/nav/*.osm.pbf' --exclude data/nav/osm/ --exclude data/tls/ --exclude 'data/trips*.db*' ./ "{{host}}:glassdash/"
+      --exclude 'data/nav/*.osm.pbf' --exclude data/nav/osm/ --exclude data/elevation/ --exclude data/tls/ --exclude 'data/trips*.db*' ./ "{{host}}:glassdash/"

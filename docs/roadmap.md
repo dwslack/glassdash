@@ -7,6 +7,7 @@ Hardware and install items (cranking dips, ignition sense wiring) are tracked he
 ## 1. Make what exists trustworthy
 
 ### 1.1 Calibrate fuel economy from fill-ups
+**Built** (PR #13): see README, "How trips work", "Odometer, engine hours and service" and "Logbook export".
 Fuel used comes from MAF at a stoichiometric mix, so it reads low under load. Today the only fix is a manual calibration factor in Settings.
 - Add a fill-up log: litres pumped, price (optional), and whether the tank was filled to full. Odometer and dash-logged litres are recorded automatically.
 - Compute the calibration factor from full-to-full fills and apply it automatically, with a rolling average over the last few fills. Keep the manual override.
@@ -36,12 +37,13 @@ Starter cranking can pull the battery to 8–9 V, which may drop the 12 V to 5 V
 
 ## 2. New features for a heavy truck
 
-### 2.1 Deeper towing mode
-A Tow view already exists (trans temp first, auto-switch when the trans heats). Extend it:
-- Trailer profiles: name, weight, length, axle count, brake gain note. Pick one at the start of a drive; trips record it.
-- Grade warnings from map elevation: show the grade ahead on the route and warn before long, steep descents.
-- Truck-aware routing: Valhalla's truck costing with height, weight and length from the trailer profile, so routes avoid low clearances, weight limits and steep grades where OSM has the data.
-- Tow-specific economy, kept apart from unloaded economy.
+### 2.1 Deeper towing mode (built, PR #15)
+A Tow view already existed (trans temp first, auto-switch when the trans heats). Now also:
+- Trailer profiles: name, loaded weight, length, height, width, axles, top speed, brake gain note. Pick one in Settings, on the Tow view or in Navigate; trips record it.
+- Grade warnings from map elevation: the route's profile and hills ahead, a spoken warning before steep descents and long climbs while towing, and a live grade gauge (`just nav-elevation`).
+- Truck-aware routing: Valhalla's truck costing with the combined height, weight, length and axles, so routes avoid low clearances, weight limits and (where tiles have elevation) steep grades where OSM has the data.
+- Tow-specific economy, kept apart from unloaded economy on the Trips page.
+- Still to do: check the truck's dimensions against the door sticker, and try it on real BC data and on the Pi.
 
 ### 2.2 Engine and transmission health trends
 - Trend trans temp, coolant, fuel trims (short and long term, per bank), misfire counts per cylinder (Mode 06 / GM Mode 22) and battery voltage, per drive.
@@ -49,11 +51,13 @@ A Tow view already exists (trans temp first, auto-switch when the trans heats). 
 - Health page with the trends and a short list of what's drifting.
 
 ### 2.3 Maintenance tracker
+**Built** (PR #13): see README, "How trips work", "Odometer, engine hours and service" and "Logbook export".
 - Service items with distance, engine hours and time intervals: oil, trans fluid, front and rear diff, transfer case, coolant, tire rotation, air filter.
 - Driven by the logged odometer and engine hours. Standard OBD doesn't report the odometer on a 2011 truck, so start from a one-time entry unless a GM Mode 22 PID turns up.
 - Due-soon reminders on the Home page; log each service with date, distance and notes.
 
 ### 2.4 Trip log export
+**Built** (PR #13): see README, "How trips work", "Odometer, engine hours and service" and "Logbook export".
 - Export trips as CSV and PDF for a date range.
 - Business mileage logbook format: date, start and end location, purpose, distance, odometer start and end. Tag each trip business or personal.
 - Locations come from offline reverse geocoding of start and end points.

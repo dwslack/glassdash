@@ -13,7 +13,7 @@ export interface ViewDef { id: string; name: string; layout: Layout; hero: strin
 
 export const VIEWS: ViewDef[] = [
   { id: "drive", name: "Drive", layout: "split", hero: "speedtach", tiles: ["coolant", "trans_temp", "fuel", "voltage", "economy", "drive"] },
-  { id: "tow", name: "Tow", layout: "split", hero: "speedtach", tiles: ["trans_temp", "coolant", "engine_load", "oil_temp", "economy", "voltage"] },
+  { id: "tow", name: "Tow", layout: "split", hero: "speedtach", tiles: ["trans_temp", "grade", "coolant", "trailer", "engine_load", "voltage"] },
   { id: "economy", name: "Economy", layout: "split", hero: "economy", tiles: ["speed", "fuel", "drive", "throttle", "clock", "voltage"] },
   { id: "engine", name: "All gauges", layout: "full", hero: "speedtach",
     tiles: ["coolant", "trans_temp", "oil_temp", "oil_pressure", "voltage", "fuel", "engine_load", "throttle", "intake_temp", "timing", "maf", "economy"] },

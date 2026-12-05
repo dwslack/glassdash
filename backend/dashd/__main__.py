@@ -22,6 +22,7 @@ from .diag import Diagnostics
 from . import gpsd
 from .nav.favorites import Favorites
 from .nav.service import NavService
+from .tow import Trailers
 from .obd import Poller
 from .learn import Tap
 from .vehicles import ProfileError, load_profile
@@ -34,6 +35,7 @@ from .sim.route import Route, list_tracks, track_path
 from .sim.vehicle import Vehicle
 from .settings import Settings
 from .trips import TripLog, TripRecorder
+from .upkeep import Upkeep
 
 log = logging.getLogger("dashd")
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +64,11 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
     tap = Tap()
     checkin = CheckIn(sig, trip_log, settings)
     dashcam = Dashcam(sig, settings, dashcam_dir or pick_dir(data_dir))
+    favorites = Favorites(data_dir / "favorites.json")
+    # Fill-ups, odometer, maintenance, logbook. The sim works out fuel calibration but never
+    # writes it to Settings, which it shares with the real truck.
+    upkeep = Upkeep(sig, trip_log.db, settings, apply_cal=source != "sim",
+                    places_db=(nav_dir if nav_dir is not None else data_dir / "nav") / "places.db", favorites=favorites)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -125,7 +132,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
                                   keep_speed=True, loop=False)
 
         app.state.nav = NavService(sig, nav_dir if nav_dir is not None else data_dir / "nav", on_route=follow,
-                                   favorites=Favorites(data_dir / "favorites.json"))
+                                   favorites=favorites, rig=app.state.rig, settings=settings)
         for what, why in app.state.nav.problems.items():
             log.warning("navigation: %s unavailable: %s", what, why)
         tasks.append(asyncio.create_task(app.state.nav.run(stop)))
@@ -142,6 +149,8 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings).run(stop)))
         tasks.append(asyncio.create_task(checkin.run(stop)))
         tasks.append(asyncio.create_task(dashcam.run(stop)))
+        tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings, trailer=lambda: app.state.rig()["trailer"]).run(stop)))
+        tasks.append(asyncio.create_task(upkeep.meter.run(stop)))
         try:
             yield
         finally:
@@ -156,7 +165,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
 
     app = create_app(sig, lifespan=lifespan, frontend_dist=ROOT / "frontend" / "dist", track=track, trips=trip_log, pids=pids,
                      settings=settings, map_dir=data_dir, profile=profile, tap=tap, checkin=checkin,
-                     dashcam=dashcam)
+                     dashcam=dashcam, upkeep=upkeep, trailers=Trailers(data_dir / "trailers.json"))
     return app
 
 
