@@ -1,4 +1,5 @@
 import { VIEWS } from "./views";
+import { tow } from "./tow";
 import type { Snapshot } from "./types";
 
 // Home: a launcher for every page and dash view, plus (when dashd runs the simulator) one-tap test scenarios.
@@ -30,7 +31,10 @@ const page = (h: string) => () => { location.hash = h; };
 export function mountHome(root: HTMLElement, toast: (text: string) => void) {
   const tiles: Tile[] = [
     ...VIEWS.map((v): Tile => ({ id: `view-${v.id}`, name: v.name, icon: VIEW_ICON[v.id] ?? "gauge", open: () => showView(v.id),
-      hint: v.id === "tow" ? (s) => { const t = num(s, "trans_temp"); return t === null ? "" : `Trans ${t.toFixed(0)}°C`; }
+      hint: v.id === "tow" ? (s) => {
+        const t = num(s, "trans_temp"), name = tow?.rig.towing ? tow.rig.trailer : "";
+        return [name, t === null ? "" : `Trans ${t.toFixed(0)}°C`].filter(Boolean).join(" · ");
+      }
         : v.id === "drive" ? (s) => { const t = num(s, "speed"); return t === null ? "" : `${t.toFixed(0)} km/h`; }
         : v.id === "economy" ? (s) => { const l = s.trip?.current?.l_per_100km; return l ? `${l.toFixed(1)} L/100 km` : ""; }
         : undefined })),

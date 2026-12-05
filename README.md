@@ -101,6 +101,25 @@ Saved places: with the Navigate panel open, tap the map to drop a pin and save i
 
 Limits: OpenStreetMap has house numbers for only part of BC (none on many small-town streets), so a number it doesn't know falls back to the street, flagged in the results; save Home with a pin instead. No live traffic, so ETAs are typical speeds. Lane arrows only appear where OSM mappers tagged turn lanes. Search matches word starts ("tim hor chil"), not misspellings.
 
+### Towing: trailers, hills and truck-aware routes
+
+Add trailers in **Settings > Trailers** (loaded weight, length, height, width, axles, top speed, and a note for the brake controller gain), then pick the one that's hitched up there, from the Trailer tile on the Tow view, or from **Change** in the Navigate panel.
+
+- **Routes fit the rig.** With no trailer, routes use the truck's own height and width (from `dimensions:` in its vehicle profile) so a 2 m pickup isn't sent under a 1.9 m barrier. With a trailer, Valhalla's truck costing plans for the combined length, height, width, weight and axles, avoiding roads OSM tags with a lower `maxheight`, `maxweight`, `maxlength` or `maxaxleload`, and times the route at no more than the trailer's top speed. A pickup and trailer isn't a commercial truck, so `hgv=no` roads get a 10-minute penalty rather than being closed. It only knows the limits mappers entered: signs still win.
+- **Hills ahead.** The route gets an elevation profile. Stretches of 800 m or more at the warning grade (6 % by default, Settings > Towing) show as a yellow chip in the turn banner and as shaded bands on a strip above the ETA bar. While towing, the dash says "Steep descent ahead. 8 percent down for 7 kilometres. Gear down before the top." about 2 km before each one, and warns before long climbs to watch the trans temp.
+- **Live grade.** The Grade gauge shows the grade under the truck from map heights (not GPS altitude, which wanders), with or without a route.
+- **Trips** remember which trailer was towed, and the Trips page keeps towing fuel economy apart from everyday economy.
+
+Elevation is a one-time download, on the Mac, before building the nav data:
+
+```sh
+just nav-elevation    # 30 m SRTM tiles for southern BC (~770 MB, stays on the Mac) + 90 m copies for the Pi (~75 MB)
+just nav-data         # rebuild routing tiles with road grades baked in
+just pi-push          # copies data/nav, including data/nav/dem, to the Pi
+```
+
+The default area runs from Vancouver Island to the Alberta border, south of Rogers Pass. For all of BC: `just nav-elevation 48.2,-139,60,-114` (a much bigger download). Without elevation data, routing still fits the rig; only the grades are missing. Heights come from the free [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (mostly SRTM); bridges and tunnels read as the ground under them, so profiles are smoothed and short ramps are ignored.
+
 ### Voice assistant
 
 The round microphone button on the dash: tap, talk, and the answer is spoken back (and shown, with a box to type instead).
@@ -136,7 +155,7 @@ The gauge panel has five views. Swipe left or right on it to change views, tap t
 The last view is remembered on each screen.
 
 - **Drive:** speed inside a tach arc, coolant, trans, fuel and range, battery, economy trend, this drive.
-- **Tow:** trans temp first, then coolant, engine load bars, oil temp, economy and battery.
+- **Tow:** trans temp and road grade first, then coolant, the trailer (tap it to change), engine load and battery.
 - **Economy:** a 5-minute L/100 km trend against the drive average, plus speed, fuel and throttle.
 - **All gauges:** full screen, no map.
 - **Big map:** a narrow column with speed, coolant and fuel.

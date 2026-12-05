@@ -9,6 +9,7 @@ export interface Settings {
   basemap: "street" | "satellite"; esri_key: string; mapillary_token: string;
   anthropic_key: string; assistant_model: string;
   dash_views: Record<string, { hero: string; tiles: string[] }>; auto_tow_view: boolean;
+  trailer: string; grade_warn_pct: number; grade_voice: boolean;
 }
 
 export const DEFAULTS: Settings = {
@@ -17,7 +18,7 @@ export const DEFAULTS: Settings = {
   coolant_warn: 108, coolant_bad: 115, trans_warn: 110, trans_bad: 125,
   volts_low: 13.2, volts_bad: 12.5, volts_high: 15.2, oil_pressure_min: 70, oil_temp_warn: 135,
   basemap: "street", esri_key: "", mapillary_token: "", anthropic_key: "", assistant_model: "claude-haiku-5-5",
-  dash_views: {}, auto_tow_view: true,
+  dash_views: {}, auto_tow_view: true, trailer: "", grade_warn_pct: 6, grade_voice: true,
 };
 
 export let settings: Settings = { ...DEFAULTS };

@@ -8,7 +8,10 @@ from pathlib import Path
 from typing import Callable
 
 from ..bus import SignalBus
+from .. import tow
+from .elevation import Dem
 from .favorites import Favorites
+from .grades import GradeMeter, Profile
 from .guidance import Navigator
 from .places import Places
 from .route import NavRoute
@@ -25,10 +28,18 @@ class NavError(Exception):
 
 class NavService:
     def __init__(self, sig: SignalBus, nav_dir: Path | None, router=None, places: Places | None = None,
-                 on_route: Callable[[NavRoute, bool], None] | None = None, favorites: Favorites | None = None):
+                 on_route: Callable[[NavRoute, bool], None] | None = None, favorites: Favorites | None = None,
+                 rig: Callable[[], dict] | None = None, settings=None, dem: Dem | None = None):
         self.sig = sig
-        self.favorites = favorites or Favorites(None)
         self.problems: dict[str, str] = {}
+        self.rig = rig or (lambda: tow.rig(None, None))
+        self.settings = settings  # for grade_warn_pct / grade_voice; None = defaults
+        self.dem = dem if dem is not None else Dem(nav_dir / "dem") if nav_dir is not None else None
+        if nav_dir is not None and not self.dem:
+            self.problems["grades"] = f"no elevation data in {nav_dir / 'dem'} (run: just nav-elevation)"
+        self.meter = GradeMeter(self.dem) if self.dem else None
+        self.last_fix_ts = 0.0
+        self.favorites = favorites or Favorites(None)
         self.router = router
         self.places = places
         if nav_dir is not None and router is None:
@@ -51,7 +62,14 @@ class NavService:
         self.error = ""
 
     def status(self) -> dict:
-        return {"routing": self.router is not None, "search": self.places is not None, "problems": self.problems}
+        return {"routing": self.router is not None, "search": self.places is not None, "grades": bool(self.dem),
+                "rig": tow.describe(self.rig()), "problems": self.problems}
+
+    def _setting(self, key: str, default):
+        try:
+            return self.settings[key] if self.settings is not None else default
+        except KeyError:
+            return default
 
     def _fix(self) -> dict | None:
         g = self.sig.gps
@@ -66,14 +84,23 @@ class NavService:
         if fix is None:
             raise NavError("No GPS fix yet.")
         heading = fix.get("heading") if (fix.get("speed") or 0) > 5 else None
+        rig = self.rig()
         try:
-            return await asyncio.to_thread(self.router.route, (fix["lat"], fix["lon"]), dest, heading)
+            route = await asyncio.to_thread(self.router.route, (fix["lat"], fix["lon"]), dest, heading, tow.costing(rig))
         except RouteError as e:
-            raise NavError(f"No route: {e}") from e
+            hint = " (planned for the trailer's size: a low bridge or weight limit may block every way there)" if rig["towing"] else ""
+            raise NavError(f"No route: {e}{hint}") from e
+        route.rig = rig
+        if self.dem:
+            warn = float(self._setting("grade_warn_pct", 6))
+            route.profile = await asyncio.to_thread(lambda: Profile(self.dem.profile(route.points), warn))
+        return route
 
     def _use(self, route: NavRoute, reroute: bool) -> None:
         self.route_id += 1
-        self.nav = Navigator(route, self.nav.speak_id if self.nav else self.route_id * 1000)
+        self.nav = Navigator(route, self.nav.speak_id if self.nav else self.route_id * 1000,
+                             warned=self.nav.warned if self.nav and reroute else None)
+        self.nav.hill_voice = bool(route.rig and route.rig["towing"] and self._setting("grade_voice", True))
         if reroute:
             self.nav.last_reroute = time.time()
         self.error = ""
@@ -118,6 +145,11 @@ class NavService:
         now = now or time.time()
         need = False
         fix = self._fix()
+        if fix is not None and self.meter is not None and fix.get("ts", 0) != self.last_fix_ts:
+            self.last_fix_ts = fix.get("ts", 0)
+            g = self.meter.update(fix["lat"], fix["lon"], now)
+            if g is not None:
+                self.sig.set("grade", g, "%", ts=now, stale_after=10)
         if self.nav is not None and fix is not None:
             need = self.nav.update(fix, now) and not self.rerouting
         self.publish(now)

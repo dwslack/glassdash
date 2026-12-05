@@ -123,8 +123,14 @@ nav-setup: check-venv
 nav-data: nav-setup
     mkdir -p data/nav
     curl -L --fail -C - -o data/nav/bc.osm.pbf https://download.geofabrik.de/north-america/canada/british-columbia-latest.osm.pbf
-    cd backend && "{{py}}" -m dashd.nav.build ../data/nav/bc.osm.pbf ../data/nav
+    cd backend && "{{py}}" -m dashd.nav.build ../data/nav/bc.osm.pbf ../data/nav --elevation ../data/elevation
     du -sh data/nav/*
+
+# Elevation for grade warnings and hill-aware truck routing (run before nav-data, then nav-data again).
+# Downloads 30 m SRTM tiles for southern BC (~770 MB, kept on the Mac in data/elevation) and makes
+# 90 m copies for the Pi in data/nav/dem (~75 MB). Widen with: just nav-elevation 48.2,-139,60,-114
+nav-elevation bbox="48.2,-126,51.5,-114": check-venv
+    cd backend && "{{py}}" -m dashd.nav.elevation --bbox {{bbox}} ../data/elevation ../data/nav/dem
 
 # HTTPS for the dash: the iPad only lets a page use the microphone over HTTPS.
 # Needs mkcert (brew install mkcert). Re-run if the Mac's name changes. Then restart dashd.
@@ -149,4 +155,4 @@ https-cert:
 # Skips the venv, node_modules, the 1.25 GB OSM download and the Mac's HTTPS certificate.
 pi-push host="pi@glassdash.local":
     rsync -av --exclude .git/ --exclude .venv/ --exclude frontend/node_modules/ --exclude frontend/dist/ \
-      --exclude 'data/nav/*.osm.pbf' --exclude data/tls/ --exclude 'data/trips*.db*' ./ "{{host}}:glassdash/"
+      --exclude 'data/nav/*.osm.pbf' --exclude data/elevation/ --exclude data/tls/ --exclude 'data/trips*.db*' ./ "{{host}}:glassdash/"

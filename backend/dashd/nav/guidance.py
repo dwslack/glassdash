@@ -11,6 +11,7 @@ from __future__ import annotations
 import bisect
 
 from ..geo import angle_diff, bearing, dist, project
+from .grades import WARN_AT_M
 from .route import NavRoute
 
 OFF_ROUTE_M = 45.0      # further than this from the route line counts as off it
@@ -23,8 +24,10 @@ LANE_AHEAD_M = 600.0    # show lane arrows this far before the intersection
 
 
 class Navigator:
-    def __init__(self, route: NavRoute, speak_id: int = 0):
+    def __init__(self, route: NavRoute, speak_id: int = 0, warned: set | None = None):
         self.route = route
+        self.hill_voice = False  # speak hill warnings (set when towing)
+        self.warned: set[tuple[str, int]] = warned if warned is not None else set()  # hills already announced
         self.d: float | None = None
         self.off_m = 0.0
         self.off_count = 0
@@ -82,8 +85,31 @@ class Navigator:
             name = self.route.dest.get("name")
             self.say(f"You have arrived at {name}." if name else "You have arrived.")
             return False
+        before = self.speak_id
         self._voice()
+        if self.speak_id == before:  # a turn prompt this tick wins; the hill waits half a second
+            self._hill_voice()
         return False
+
+    def _hill_voice(self) -> None:
+        """Once per hill, about 2 km before it: what's coming and what to do. Kept across reroutes, keyed by
+        where the hill starts (to the nearest 200 m of height), so a reroute doesn't repeat it."""
+        prof = self.route.profile
+        if not self.hill_voice or prof is None or self.d is None:
+            return
+        h = prof.next_hill(self.d, WARN_AT_M)
+        if h is None or self.d > h.start_m + 300:
+            return
+        key = (h.kind, round(prof.heights[min(len(prof.heights) - 1, int(h.start_m / prof.step))] / 200))
+        if key in self.warned:
+            return
+        self.warned.add(key)
+        km = h.length_m / 1000
+        length = f"{km:.0f} kilometres" if km >= 1.5 else "a kilometre"
+        if h.kind == "descent":
+            self.say(f"Steep descent ahead. {abs(h.avg_pct):.0f} percent down for {length}. Gear down before the top.")
+        else:
+            self.say(f"Long climb ahead. {h.avg_pct:.0f} percent for {length}. Watch the transmission temperature.")
 
     def _voice(self) -> None:
         i = self.route.step_at(self.d)
@@ -119,6 +145,11 @@ class Navigator:
                 lanes = spot.lanes
                 break
         remaining_s = r.remaining_time(d)
+        grade = None
+        if r.profile is not None and r.profile.ok:
+            h = r.profile.next_hill(d)
+            grade = {"now": r.profile.grade_at(d), "hill": None if h is None else {
+                **h.as_dict(), "in_m": round(max(0.0, h.start_m - d)), "left_m": round(h.end_m - max(d, h.start_m))}}
         return {
             "status": self.status,
             "dest": r.dest,
@@ -135,4 +166,6 @@ class Navigator:
             "eta_ts": round(now + remaining_s),
             "off_m": round(self.off_m),
             "speak": {"id": self.speak_id, "text": self.speak_text},
+            "grade": grade,
+            "towing": bool(r.rig and r.rig["towing"]),
         }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
@@ -20,6 +21,7 @@ from .settings import Settings, mask
 from .sim import scenarios
 from .sim.route import Route, list_tracks, track_path
 from .trips import COUNTERS, TripLog
+from . import tow
 
 PUSH_HZ = 20
 
@@ -37,11 +39,19 @@ def create_app(
     nav: NavService | None = None,
     profile: Profile | None = None,
     tap: Tap | None = None,
+    trailers: tow.Trailers | None = None,
 ) -> FastAPI:
     app = FastAPI(title="dashd", lifespan=lifespan)
     settings = settings or Settings(None)
     app.state.profile = profile
     tap = tap or Tap()
+    trailers = trailers or tow.Trailers(None)
+
+    def current_rig() -> dict:
+        """The truck from its vehicle profile, plus the trailer picked in Settings (if any)."""
+        p = app.state.profile
+        return tow.rig(p.dimensions if p is not None else None, trailers.get(settings["trailer"]))
+    app.state.rig = current_rig
 
     @app.get("/api/settings")
     def get_settings():
@@ -57,6 +67,8 @@ def create_app(
                 raise HTTPException(422, str(e))
             if new_profile.abstract:
                 raise HTTPException(422, f"{new_profile.id} is a base for other profiles; pick a specific vehicle")
+        if changes.get("trailer") and trailers.get(str(changes["trailer"])) is None:
+            raise HTTPException(422, "no such trailer")
         try:
             out = mask(settings.update(changes))
         except ValueError as e:
@@ -67,6 +79,44 @@ def create_app(
             if switch is not None:
                 switch(new_profile)
         return out
+
+    # ---- Towing: trailer profiles and the rig routing plans for ----
+
+    def tow_state() -> dict:
+        r = current_rig()
+        p = app.state.profile
+        return {"trailers": trailers.items, "active": settings["trailer"], "rig": r, "describe": tow.describe(r),
+                "truck": p.dimensions if p is not None else {}}
+
+    @app.get("/api/tow")
+    def get_tow():
+        return tow_state()
+
+    @app.post("/api/trailers")
+    def add_trailer(body: dict):
+        try:
+            item = trailers.add(body)
+        except tow.TrailerError as e:
+            raise HTTPException(422, str(e))
+        return {"trailer": item, **tow_state()}
+
+    @app.put("/api/trailers/{trailer_id}")
+    def edit_trailer(trailer_id: str, body: dict):
+        try:
+            item = trailers.update(trailer_id, body)
+        except KeyError:
+            raise HTTPException(404, "no such trailer")
+        except tow.TrailerError as e:
+            raise HTTPException(422, str(e))
+        return {"trailer": item, **tow_state()}
+
+    @app.delete("/api/trailers/{trailer_id}")
+    def delete_trailer(trailer_id: str):
+        if not trailers.remove(trailer_id):
+            raise HTTPException(404, "no such trailer")
+        if settings["trailer"] == trailer_id:
+            settings.update({"trailer": ""})
+        return tow_state()
 
     # ---- Vehicle profiles ----
 
@@ -174,6 +224,10 @@ def create_app(
     @app.get("/api/trips")
     def list_trips(limit: int = 100):
         return {"trips": need_trips().list(limit)}
+
+    @app.get("/api/trips/economy")
+    def trips_economy(days: float = 365):
+        return need_trips().economy(time.time() - days * 86400)
 
     @app.get("/api/trips/{trip_id}")
     def get_trip(trip_id: int):
@@ -320,7 +374,10 @@ def create_app(
     @app.get("/api/nav/route")
     def nav_route():
         n = need_nav()
-        return {"route_id": n.route_id if n.nav else None, "points": n.route_points()}
+        r = n.nav.route if n.nav else None
+        return {"route_id": n.route_id if n.nav else None, "points": n.route_points(),
+                "profile": r.profile.as_dict() if r is not None and r.profile is not None else None,
+                "rig": tow.describe(r.rig) if r is not None and r.rig else None}
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):

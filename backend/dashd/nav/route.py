@@ -67,6 +67,8 @@ class NavRoute:
         self.duration = duration
         self.lanes = lanes or []
         self.dest = dest or {}
+        self.profile = None  # grades.Profile, when there's elevation data
+        self.rig: dict | None = None  # tow.rig() it was planned for
         for i, s in enumerate(steps):
             s.start_m = self.cum[min(s.begin, len(points) - 1)]
             nxt = steps[i + 1].begin if i + 1 < len(steps) else len(points) - 1
