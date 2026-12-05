@@ -1,5 +1,6 @@
 import { VIEWS } from "./views";
 import type { Snapshot } from "./types";
+import { type Left, leftText, refreshUpkeep, upkeep } from "./upkeep";
 
 // Home: a launcher for every page and dash view, plus (when dashd runs the simulator) one-tap test scenarios.
 // Scenarios live on dashd (/api/sim/scenarios), so loading one on the iPad changes what the Pi screen shows too.
@@ -18,6 +19,8 @@ const ICONS: Record<string, string> = {
   trips: `<path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/>`,
   wrench: `<path d="M14 6a4 4 0 0 0 5 5l-8 8a2 2 0 0 1-3-3l8-8a4 4 0 0 0-2-2z"/>`,
   signal: `<path d="M3 12h3l2-6 4 12 2-6h7"/>`,
+  pump: `<path d="M4 20V5a1 1 0 0 1 1-1h7a1 1 0 0 1 1 1v15M3 20h11M6 8h5"/><path d="M13 10h2a2 2 0 0 1 2 2v4a1.5 1.5 0 0 0 3 0V8l-3-3"/>`,
+  service: `<rect x="4" y="5" width="16" height="15" rx="1.5"/><path d="M8 3v4M16 3v4M4 10h16M8 14l2 2 4-4"/>`,
   cog: `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>`,
 };
 const VIEW_ICON: Record<string, string> = { drive: "gauge", tow: "tow", economy: "leaf", engine: "grid", map: "map" };
@@ -43,6 +46,14 @@ export function mountHome(root: HTMLElement, toast: (text: string) => void) {
       hint: (s) => { const c = s.trip?.current; return c ? `This trip ${c.distance_km.toFixed(1)} km` : s.trip?.range_km ? `Range ${s.trip.range_km.toFixed(0)} km` : ""; } },
     { id: "diag", name: "Diagnostics", icon: "wrench", open: page("#diag"),
       hint: (s) => (s.mil ? (s.mil.mil ? `Check engine, ${s.mil.count} code${s.mil.count === 1 ? "" : "s"}` : "No codes") : "") },
+    { id: "fuel", name: "Fuel log", icon: "pump", open: page("#fuel"),
+      hint: () => { const f = upkeep?.fuel; if (!f) return ""; const days = f.last_fill_ts ? Math.floor((Date.now() / 1000 - f.last_fill_ts) / 86400) : null;
+        return days === null ? "Log a fill-up" : `Last fill ${days === 0 ? "today" : `${days} d ago`} · cal ${f.current.toFixed(2)}`; } },
+    { id: "service", name: "Service", icon: "service", open: page("#service"),
+      hint: () => { const m = upkeep?.maintenance; if (!m) return ""; const d = m.due[0];
+        if (!d) return upkeep!.readings.odometer_km === null ? "Set the odometer" : "Nothing due";
+        const first = leftText({ km: d.left.km } as Left, d.status) || leftText(d.left, d.status);
+        return `${d.name.replace(/ and .*/, "")}: ${first.replace(/ \/ .*/, "").toLowerCase()}`; } },
     { id: "learn", name: "Map a signal", icon: "signal", open: page("#learn") },
     { id: "settings", name: "Settings", icon: "cog", open: page("#settings") },
   ];
@@ -107,7 +118,7 @@ export function mountHome(root: HTMLElement, toast: (text: string) => void) {
   };
 
   return {
-    show: load,
+    show: () => { refreshUpkeep(); load(); },
     update(s: Snapshot) {
       if (root.hidden) return;
       for (const t of tiles) if (t.hint) hints.get(t.id)!.textContent = t.hint(s);

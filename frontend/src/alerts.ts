@@ -1,9 +1,10 @@
 import { isNight } from "./night";
 import { settings as cfg } from "./settings";
 import type { Snapshot } from "./types";
+import { upkeep } from "./upkeep";
 
 export type Level = "warn" | "bad";
-export interface Alert { id: string; level: Level; text: string; }
+export interface Alert { id: string; level: Level; text: string; snooze_ms?: number; }
 
 // Thresholds come from Settings (defaults are starting points for a 5.3 L / 6L80; tune once real data is in).
 // Electrical and oil-pressure rules only apply with the engine running (key-on/engine-off reads low by design).
@@ -55,6 +56,11 @@ export function evaluate(s: Snapshot): Alert[] {
     if (Date.now() - blinkerSince[k]! > 30_000) add("blinker", "warn", `${k === "L" ? "Left" : "Right"} turn signal still on`);
   } else { blinkerSince.L = blinkerSince.R = undefined; }
 
+  // Overdue service, only while stopped (start of a drive, at the pump). Tap hides it until tomorrow.
+  const due = upkeep?.maintenance.due.filter((d) => d.status === "overdue") ?? [];
+  if (due.length && speed < 5) out.push({ id: "service", level: "warn", snooze_ms: 12 * 3600_000,
+    text: `Service overdue: ${due.map((d) => d.name).join(", ")}. See Service.` });
+
   if (s.mil?.mil) add("mil", "warn", `Check engine light is on (${s.mil.count} code${s.mil.count === 1 ? "" : "s"}). See Diagnostics.`);
   return out;
 }
@@ -79,7 +85,7 @@ export function mountAlerts(root: HTMLElement): (s: Snapshot) => void {
       const el = document.createElement("div");
       el.className = `alert ${a.level}`;
       el.textContent = a.text;
-      if (a.level === "warn") el.onclick = () => { snoozed.set(a.id, Date.now() + 10 * 60_000); last = ""; el.remove(); };
+      if (a.level === "warn") el.onclick = () => { snoozed.set(a.id, Date.now() + (a.snooze_ms ?? 10 * 60_000)); last = ""; el.remove(); };
       root.appendChild(el);
     }
   };
