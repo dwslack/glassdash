@@ -168,7 +168,9 @@ def create_app(
     @app.post("/api/assistant")
     async def ask(body: dict):
         assistant.nav = nav or getattr(app.state, "nav", None)
-        return await assistant.handle(str(body.get("text", "")))
+        choice = body.get("choice")
+        return await assistant.handle(str(body.get("text", "")),
+                                      choice=choice if isinstance(choice, int) and not isinstance(choice, bool) else None)
 
     def need_trips() -> TripLog:
         if trips is None:

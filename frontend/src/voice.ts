@@ -32,10 +32,17 @@ let piVoice = false;   // dashd listens and speaks through the Pi's speakerphone
 /** Say something through the Pi's speakerphone (Pi screen only). False if the Pi can't speak. */
 export function piSay(text: string): boolean {
   if (!piVoice) return false;
-  fetch("/api/pivoice/say", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })
-    .catch(() => {});
+  void piSpeak(text);
   return true;
 }
+/** Resolves when the Pi has finished saying it. */
+function piSpeak(text: string): Promise<unknown> {
+  return fetch("/api/pivoice/say", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })
+    .catch(() => {});
+}
+
+type Choice = { name: string; city: string; distance_m: number | null };
+const km = (m: number | null) => m == null ? "" : m >= 10000 ? `${Math.round(m / 1000)} km` : m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`;
 
 export async function mountVoice(wrap: HTMLElement): Promise<void> {
   // The Pi's own screen gets a voice button only when dashd has voice on (setup.sh --pi-voice).
@@ -48,12 +55,13 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
       <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
     </button>
-    <div id="voice-bubble" hidden><div class="heard"></div><div class="reply"></div>
+    <div id="voice-bubble" hidden><div class="heard"></div><div class="reply"></div><ol class="choices" hidden></ol>
       <form class="type"><input placeholder="or type a question" autocomplete="off"><button>Ask</button></form></div>`);
   const button = wrap.querySelector<HTMLButtonElement>("#voice")!;
   const bubble = wrap.querySelector<HTMLElement>("#voice-bubble")!;
   const heard = bubble.querySelector<HTMLElement>(".heard")!;
   const replyEl = bubble.querySelector<HTMLElement>(".reply")!;
+  const choicesEl = bubble.querySelector<HTMLOListElement>(".choices")!;
   const form = bubble.querySelector<HTMLFormElement>("form")!;
   const typed = form.querySelector<HTMLInputElement>("input")!;
   const SR = (window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec })
@@ -63,6 +71,7 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
 
   const show = (h: string, r: string, keep = false) => {
     bubble.hidden = false;
+    choicesEl.hidden = true;
     heard.textContent = h;
     replyEl.textContent = r;
     clearTimeout(hideTimer);
@@ -77,18 +86,42 @@ export async function mountVoice(wrap: HTMLElement): Promise<void> {
     speechSynthesis.speak(u);
   };
 
-  async function ask(text: string) {
-    show(`“${text}”`, "…", true);
+  // Several places matched ("navigate to Best Buy"): list them; tap one, or say "the second one" / a town.
+  function showChoices(said: string, reply: string, choices: Choice[]) {
+    show(said, "Which one?", true);
+    choicesEl.innerHTML = "";
+    choices.forEach((c, i) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      b.type = "button";
+      b.innerHTML = `<span class="n">${i + 1}</span><span class="what"></span><span class="far"></span>`;
+      b.querySelector(".what")!.textContent = c.city ? `${c.name}, ${c.city}` : c.name;
+      b.querySelector(".far")!.textContent = km(c.distance_m);
+      b.onclick = () => send({ choice: i }, c.city ? `${c.name}, ${c.city}` : c.name);
+      li.appendChild(b);
+      choicesEl.appendChild(li);
+    });
+    choicesEl.hidden = false;
+    hideTimer = window.setTimeout(() => { bubble.hidden = true; }, 90000); // dashd forgets the list after 90 s
+    // The question is spoken too; on the Pi, listen for the answer right after it.
+    if (settings.voice && piVoice) piSpeak(reply).then(() => { if (!choicesEl.hidden) piListen(); });
+    else speak(reply);
+  }
+
+  async function send(body: { text?: string; choice?: number }, said: string) {
+    show(`“${said}”`, "…", true);
     try {
-      const r = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
+      const r = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const out = r.ok ? await r.json() : { reply: "The dash didn't answer.", actions: [] };
-      show(`“${text}”`, out.reply);
+      if (out.choices?.length) { showChoices(`“${said}”`, out.reply, out.choices); return; }
+      show(`“${said}”`, out.reply);
       speak(out.reply);
       for (const a of out.actions ?? []) runAction(a);
     } catch {
-      show(`“${text}”`, "Can't reach the dash computer.");
+      show(`“${said}”`, "Can't reach the dash computer.");
     }
   }
+  const ask = (text: string) => send({ text }, text);
 
   form.onsubmit = (e) => {
     e.preventDefault();

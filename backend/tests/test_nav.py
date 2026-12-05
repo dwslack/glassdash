@@ -242,3 +242,28 @@ def test_saved_places(tmp_path):
     fid = client.get("/api/favorites").json()["favorites"][0]["id"]
     assert client.delete(f"/api/favorites/{fid}").json()["ok"]
     assert client.delete(f"/api/favorites/{home['id']}").status_code == 404
+
+
+def chain_places():
+    p = Places(":memory:")
+    p.add([("Vancouver", "", "city", 49.2609, -123.1139), ("Abbotsford", "", "city", 49.0504, -122.3045),
+           ("Langley", "", "city", 49.1044, -122.6604),
+           ("Best Buy", "", "electronics", 49.2635, -123.1150),        # downtown Vancouver, no city tag
+           ("Best Buy", "Vancouver", "electronics", 49.2340, -123.0270),
+           ("Best Buy", "", "electronics", 49.0470, -122.2880),        # Abbotsford
+           ("Best Buy", "Langley", "electronics", 49.1100, -122.6700),
+           ("Vancouver Street", "Abbotsford", "street", 49.05, -122.30)])
+    p.commit()
+    return p
+
+
+def test_search_in_town():
+    p = chain_places()
+    truck = (49.13, -122.33)   # somewhere east of Abbotsford
+    r = p.search("best buy in vancouver", truck)
+    assert [x["lat"] for x in r] == [49.2635, 49.2340]          # only the Vancouver stores, nearest the town first
+    assert all(x["city"] == "Vancouver" for x in r)                # the town fills in a missing city
+    assert r[0]["distance_m"] > 50000                              # distance is still from the truck
+    assert p.search("Best Buy near Langley", truck)[0]["city"] == "Langley"
+    assert p.search("best buy in nowhereville", truck) == []       # unknown town: plain search finds nothing
+    assert len(p.search("best buy", truck)) == 4                   # no town: all of them
