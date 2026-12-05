@@ -16,6 +16,7 @@ import uvicorn
 
 from .body import BodyDecoder, BodyListener
 from .bus import SignalBus
+from .checkin import CheckIn
 from .diag import Diagnostics
 from . import gpsd
 from .nav.favorites import Favorites
@@ -57,6 +58,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
     pids, body_frames = profile.pids, profile.frames
     decoder = BodyDecoder(body_frames)
     tap = Tap()
+    checkin = CheckIn(sig, trip_log, settings)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -135,6 +137,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         tasks.append(asyncio.create_task(poller.run(stop)))
         tasks.append(asyncio.create_task(app.state.diag.watch_mil(stop)))
         tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings).run(stop)))
+        tasks.append(asyncio.create_task(checkin.run(stop)))
         try:
             yield
         finally:
@@ -148,7 +151,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
             app.state.diag = None
 
     app = create_app(sig, lifespan=lifespan, frontend_dist=ROOT / "frontend" / "dist", track=track, trips=trip_log, pids=pids,
-                     settings=settings, map_dir=data_dir, profile=profile, tap=tap)
+                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, checkin=checkin)
     return app
 
 

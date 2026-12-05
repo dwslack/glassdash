@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDiscon
 from fastapi.staticfiles import StaticFiles
 
 from .bus import SignalBus
+from .checkin import CheckIn
 from .diag import Diagnostics
 from .geo import dist
 from .nav.service import NavError, NavService
@@ -39,6 +40,8 @@ def create_app(
     nav: NavService | None = None,
     profile: Profile | None = None,
     tap: Tap | None = None,
+    checkin: CheckIn | None = None,
+    dashcam=None,
 ) -> FastAPI:
     app = FastAPI(title="dashd", lifespan=lifespan)
     settings = settings or Settings(None)
@@ -196,6 +199,18 @@ def create_app(
             raise HTTPException(404, "no such counter")
         need_trips().reset_counter(name)
         return {"ok": True}
+
+    # Remote check-in: a small status for the phone page (checkin.html), and the ntfy test.
+    checkin = checkin or CheckIn(sig, trips, settings)
+    app.state.checkin = checkin
+
+    @app.get("/api/checkin")
+    def checkin_status():
+        return checkin.status()
+
+    @app.post("/api/checkin/test")
+    async def checkin_test():
+        return await checkin.test()
 
     @app.get("/glassdash-ca.crt")
     def ca_cert():

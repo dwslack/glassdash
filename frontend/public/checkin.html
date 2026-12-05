@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="theme-color" content="#0b1118" />
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+<title>Truck check-in</title>
+<style>
+  body { margin: 0; font: 17px/1.4 -apple-system, system-ui, sans-serif; background: #0b1118; color: #e8eef4; }
+  main { max-width: 520px; margin: 0 auto; padding: 18px 16px 40px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .sub { color: #8a9bab; font-size: 14px; margin-bottom: 16px; }
+  .card { background: #121b24; border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
+  .label { color: #8a9bab; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; }
+  .big { font-size: 26px; font-weight: 600; }
+  .age { color: #6b7c8c; font-size: 13px; }
+  .bad { color: #ff6b6b; } .ok { color: #39d98a; }
+  a { color: #6cb6ff; }
+  ul { margin: 6px 0 0; padding-left: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="state">Checking…</h1>
+  <div class="sub" id="sub"></div>
+  <div class="card"><div class="label">Where</div><div id="where">–</div></div>
+  <div class="card"><div class="label">Battery</div><div class="big" id="volts">–</div><div class="age" id="volts-age"></div></div>
+  <div class="card"><div class="label">Fuel</div><div class="big" id="fuel">–</div></div>
+  <div class="card"><div class="label">Last drive</div><div id="trip">–</div></div>
+  <div class="card"><div class="label">Problems</div><div id="problems">–</div></div>
+</main>
+<script>
+// Phone-sized status of the truck, served by the dash on the Pi. Open it over Tailscale
+// (docs/remote-checkin.md). It only answers while the Pi is on and online.
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+function ago(ts) {
+  if (!ts) return "";
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 90) return "just now";
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} days ago`;
+}
+function when(ts) { return new Date(ts * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit", month: "short", day: "numeric" }); }
+async function refresh() {
+  let d;
+  try {
+    const r = await fetch("/api/checkin", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.statusText);
+    d = await r.json();
+  } catch (e) {
+    $("state").textContent = "Truck not reachable";
+    $("sub").textContent = "The Pi is off or has no internet. Check your notifications for where it was parked.";
+    return;
+  }
+  $("state").textContent = d.running ? (d.speed > 2 ? `Driving, ${Math.round(d.speed)} km/h` : "Engine running") : "Parked, Pi awake";
+  $("sub").textContent = `Updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`;
+  const loc = d.location;
+  $("where").innerHTML = loc
+    ? `<a href="${esc(loc.link)}">${loc.lat.toFixed(5)}, ${loc.lon.toFixed(5)}</a> <span class="age">${loc.live ? "live GPS" : "last fix " + ago(loc.ts)}</span>`
+    : "No GPS fix yet";
+  $("volts").textContent = d.battery_v ? `${d.battery_v.value.toFixed(1)} V` : "–";
+  $("volts").className = "big" + (d.battery_v && d.battery_v.value < 12.2 ? " bad" : "");
+  $("volts-age").textContent = d.battery_v ? `read ${ago(d.battery_v.ts)} (from the engine computer, so only while the key is on)` : "Only known while the key is on";
+  $("fuel").textContent = d.fuel_level != null ? `${Math.round(d.fuel_level)}%${d.range_km != null ? ` · about ${d.range_km} km` : ""}` : "–";
+  const t = d.driving || d.last_trip;
+  $("trip").innerHTML = t
+    ? `${d.driving ? "Now: " : ""}${t.distance_km.toFixed(1)} km, ${Math.round((t.moving_s + t.idle_s) / 60)} min${t.start_ts ? ` <span class="age">started ${esc(when(t.start_ts))}</span>` : ""}`
+    : "No drives logged yet";
+  $("problems").innerHTML = d.problems.length
+    ? `<ul>${d.problems.map((p) => `<li class="bad">${esc(p.text)}</li>`).join("")}</ul>`
+    : `<span class="ok">None</span>`;
+}
+refresh();
+setInterval(refresh, 10000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+</script>
+</body>
+</html>
