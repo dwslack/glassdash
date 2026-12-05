@@ -206,6 +206,28 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------
+head_ "Dashcam and remote check-in (optional)"
+if command -v rpicam-hello >/dev/null; then
+  if rpicam-hello --list-cameras 2>&1 | grep -qE '^\s*0\s*:'; then
+    pass "camera found: $(rpicam-hello --list-cameras 2>&1 | grep -E '^\s*0\s*:' | sed -E 's/^\s*0\s*:\s*//' | cut -c1-60)"
+  else
+    warn "no camera on the camera port (fine if you haven't fitted one)"
+  fi
+else
+  warn "camera tools not installed (re-run setup)"
+fi
+if mountpoint -q /mnt/dashcam; then
+  pass "dashcam clips go to the USB drive at /mnt/dashcam ($(df -h --output=avail /mnt/dashcam | tail -1 | tr -d ' ') free)"
+else
+  pass "dashcam clips would go to the SD card ($(df -h --output=avail "$DATA" | tail -1 | tr -d ' ') free); a USB drive is better, see docs/dashcam.md"
+fi
+if command -v glassdash-remote >/dev/null && command -v tailscale >/dev/null; then
+  glassdash-remote status | sed 's/^/     /'
+else
+  pass "Tailscale not set up (optional: docs/remote-checkin.md)"
+fi
+
+# ---------------------------------------------------------------------------------------------
 head_ "Key-off shutdown"
 if systemctl is-enabled -q glassdash-powerwatch.service 2>/dev/null; then
   pass "enabled (powers off ${IDLE_S:-180} s after the truck bus goes quiet)"

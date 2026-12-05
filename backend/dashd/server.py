@@ -7,10 +7,12 @@ import mimetypes
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from .bus import SignalBus
 from .checkin import CheckIn
+from .dashcam import Dashcam
 from .diag import Diagnostics
 from .geo import dist
 from .nav.service import NavError, NavService
@@ -41,7 +43,7 @@ def create_app(
     profile: Profile | None = None,
     tap: Tap | None = None,
     checkin: CheckIn | None = None,
-    dashcam=None,
+    dashcam: Dashcam | None = None,
 ) -> FastAPI:
     app = FastAPI(title="dashd", lifespan=lifespan)
     settings = settings or Settings(None)
@@ -211,6 +213,46 @@ def create_app(
     @app.post("/api/checkin/test")
     async def checkin_test():
         return await checkin.test()
+
+    # Dashcam: status, clip list, play/download (Range requests, so the iPad can seek), keep, delete.
+    def need_dashcam() -> Dashcam:
+        if dashcam is None:
+            raise HTTPException(503, "no dashcam on this dash")
+        return dashcam
+
+    @app.get("/api/dashcam")
+    def dashcam_status():
+        if dashcam is None:
+            return {"enabled": False, "recording": False, "summary": "No dashcam on this dash."}
+        return dashcam.status()
+
+    @app.get("/api/dashcam/clips")
+    def dashcam_clips():
+        return need_dashcam().clips()
+
+    @app.get("/api/dashcam/clips/{kind}/{name}")
+    def dashcam_clip(kind: str, name: str, download: bool = False):
+        p = need_dashcam().clip_path(kind, name)
+        if p is None:
+            raise HTTPException(404, "no such clip")
+        return FileResponse(p, media_type="video/mp4", filename=name if download else None,
+                            content_disposition_type="attachment" if download else "inline")
+
+    @app.post("/api/dashcam/save")
+    def dashcam_save():
+        return need_dashcam().save("manual")
+
+    @app.post("/api/dashcam/clips/loop/{name}/keep")
+    def dashcam_keep(name: str):
+        if not need_dashcam().keep_loop_clip(name):
+            raise HTTPException(404, "no such clip")
+        return {"ok": True}
+
+    @app.delete("/api/dashcam/clips/{kind}/{name}")
+    def dashcam_delete(kind: str, name: str):
+        if not need_dashcam().delete(kind, name):
+            raise HTTPException(404, "no such clip, or it's still recording")
+        return {"ok": True}
 
     @app.get("/glassdash-ca.crt")
     def ca_cert():

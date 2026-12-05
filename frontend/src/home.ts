@@ -18,6 +18,7 @@ const ICONS: Record<string, string> = {
   trips: `<path d="M4 19V5M4 19h16"/><path d="M7 15l4-4 3 3 5-6"/>`,
   wrench: `<path d="M14 6a4 4 0 0 0 5 5l-8 8a2 2 0 0 1-3-3l8-8a4 4 0 0 0-2-2z"/>`,
   signal: `<path d="M3 12h3l2-6 4 12 2-6h7"/>`,
+  cam: `<rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3"/>`,
   cog: `<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>`,
 };
 const VIEW_ICON: Record<string, string> = { drive: "gauge", tow: "tow", economy: "leaf", engine: "grid", map: "map" };
@@ -43,6 +44,8 @@ export function mountHome(root: HTMLElement, toast: (text: string) => void) {
       hint: (s) => { const c = s.trip?.current; return c ? `This trip ${c.distance_km.toFixed(1)} km` : s.trip?.range_km ? `Range ${s.trip.range_km.toFixed(0)} km` : ""; } },
     { id: "diag", name: "Diagnostics", icon: "wrench", open: page("#diag"),
       hint: (s) => (s.mil ? (s.mil.mil ? `Check engine, ${s.mil.count} code${s.mil.count === 1 ? "" : "s"}` : "No codes") : "") },
+    { id: "clips", name: "Dashcam", icon: "cam", open: page("#clips"),
+      hint: (s) => (s.dashcam?.recording ? "Recording" : s.dashcam?.on ? "Not recording" : "Off") },
     { id: "learn", name: "Map a signal", icon: "signal", open: page("#learn") },
     { id: "settings", name: "Settings", icon: "cog", open: page("#settings") },
   ];

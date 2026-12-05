@@ -29,8 +29,10 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
   ] },
   { title: "Dashcam", fields: [
     { key: "dashcam", label: "Record", hint: "Needs a Raspberry Pi camera on the Pi's camera port (see docs/dashcam.md). Records in 1-minute clips while the Pi is on, and overwrites the oldest." },
-    { key: "dashcam_quality", label: "Quality", options: [["1080p", "1080p (about 2.2 GB an hour)"], ["720p", "720p (about 1.3 GB an hour, lighter on the Pi)"]] },
+    { key: "dashcam_source", label: "Camera", options: [["pi", "Pi camera"], ["usb", "USB camera"]], hint: "Pi camera: on the Pi's camera port (ribbon cable). USB camera: any UVC webcam that does MJPEG." },
+    { key: "dashcam_quality", label: "Quality", options: [["1080p", "1080p"], ["720p", "720p"]], hint: "1080p: about 2.2 GB an hour and one of the Pi's four CPU cores. 720p: about 1.3 GB an hour, less than half the CPU." },
     { key: "dashcam_cap_gb", label: "Loop size", unit: "GB", step: 1, hint: "How much the loop may use. Saved clips don't count and are never overwritten. Recording also stops if the disk gets below 3 GB free." },
+    { key: "dashcam_flip", label: "Camera is upside down", hint: "Turn on if the picture is upside down (camera hung from the mirror mount with the cable at the top)." },
     { key: "dashcam_brake_g", label: "Save on hard braking above", unit: "g", step: 0.05, hint: "0.45 g is a hard stop; normal braking is under 0.3 g. Saves the 30 s before and after." },
   ] },
   { title: "Alert thresholds", fields: [

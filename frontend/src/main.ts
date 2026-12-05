@@ -1,5 +1,6 @@
 import "./style.css";
 import { mountAlerts } from "./alerts";
+import { mountClips } from "./clips";
 import { mountDiag } from "./diag";
 import { mountHome } from "./home";
 import { mountLearn } from "./learn";
@@ -41,6 +42,7 @@ const updateNight = mountNight(document.getElementById("dimmer")!);
 mountSettings(document.getElementById("settings")!);
 const learn = mountLearn(document.getElementById("learn")!);
 const home = mountHome(document.getElementById("home")!, toast);
+const clips = mountClips(document.getElementById("clips")!, document.getElementById("rec") as HTMLButtonElement, toast);
 loadSettings();
 let lastGps = 0;
 
@@ -53,6 +55,7 @@ const views: Record<string, { el: HTMLElement; onShow?: () => void }> = {
   diag: { el: document.getElementById("diag")!, onShow: diag.show },
   settings: { el: document.getElementById("settings")!, onShow: loadSettings },
   learn: { el: document.getElementById("learn")!, onShow: learn.show },
+  clips: { el: document.getElementById("clips")!, onShow: clips.show },
 };
 function route() {
   const name = location.hash.slice(1) in views ? location.hash.slice(1) : "dash";
@@ -74,6 +77,7 @@ async function onSnap(s: Snapshot) {
   forceNight(!!s.sim?.night);
   updateNight(s.gps);
   home.update(s);
+  clips.update(s);
   if (!debug.hidden) debug.textContent = JSON.stringify(s, null, 1);
   const now = performance.now();
   if (now - lastGps > 200) { lastGps = now; (await updateMapP)(s.gps, s.nav); }

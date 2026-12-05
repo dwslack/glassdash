@@ -68,6 +68,12 @@ These signals aren't on the OBD diagnostic bus. They're on GM's **single-wire CA
 
 [docs/pi-setup.md](docs/pi-setup.md) turns a fresh Raspberry Pi OS card into a running dash with one script (`pi/setup.sh`): CAN HAT, GPS, HTTPS, a WiFi hotspot for the iPad and autostart, plus a bench self-check.
 
+### Optional extras
+
+- **iPad app:** add the dash to the iPad's Home Screen and it runs full screen, opens before the Pi is up ("Waiting for the truck") and reconnects by itself. Setup: [docs/pi-setup.md](docs/pi-setup.md), section 7b.
+- **Dashcam:** loop recording from a Pi camera or USB webcam, keeping the clips around hard braking; play and download them on the iPad. What to buy and setup: [docs/dashcam.md](docs/dashcam.md).
+- **Remote check-in:** a "Truck parked" notification on your phone after each drive (where, battery, distance) and alerts while someone else is driving, plus a live status page over Tailscale. Off by default: [docs/remote-checkin.md](docs/remote-checkin.md).
+
 ## Run it
 
 Needs `just`, Python 3.11+ and Node 18+. On a Mac (the built-in `python3` is 3.9, which is too old):
@@ -172,11 +178,13 @@ backend/dashd/      pids.py (PID table + decoding), obd.py (poller), bus.py (lat
                     trips.py (drive log + Trip A/B), fuel.py (MAF to fuel flow),
                     dtc.py + diag.py (trouble codes), isotp.py (multi-frame replies),
                     body.py (single-wire CAN body signals), gpsd.py (real GPS on the Pi),
-                    server.py (HTTP + WebSocket), sim/ (vehicle model, fake ECUs, fake GPS)
+                    server.py (HTTP + WebSocket), checkin.py (remote check-in), dashcam.py,
+                    sim/ (vehicle model, fake ECUs, fake GPS)
 backend/tests/      unit + simulator round-trip tests
 vehicles/           vehicle profiles: PIDs, body-bus frames, gauge ranges; schema.json; see CONTRIBUTING.md
 frontend/           Vite + TypeScript + MapLibre GL
 sim/tracks/         GPS routes for the simulator
+tools/              make_route.py (sim routes), regions.py (map regions for just map / nav-data)
 pi/                 setup.sh + selfcheck.sh for the Pi, systemd units, helper scripts (docs/pi-setup.md)
 ```
 

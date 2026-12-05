@@ -34,6 +34,8 @@ DEFAULTS: dict = {
     "dashcam_quality": "1080p",  # 1080p (about 2.2 GB an hour) | 720p (about 1.3 GB an hour)
     "dashcam_cap_gb": 16,     # loop recording size; the oldest unsaved clips go first
     "dashcam_brake_g": 0.45,  # save the clip when the truck slows harder than this (g)
+    "dashcam_flip": False,    # camera mounted upside down (rotate 180°)
+    "dashcam_source": "pi",   # pi (camera port) | usb (a UVC webcam)
 }
 LIMITS = {
     "tank_l": (20, 250), "fuel_cal": (0.5, 1.5), "night_brightness": (0.2, 1.0),
@@ -44,7 +46,7 @@ LIMITS = {
 }
 CHOICES = {"night": ("auto", "on", "off"), "basemap": ("street", "satellite"),
            "assistant_model": ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"),
-           "dashcam_quality": ("1080p", "720p")}
+           "dashcam_quality": ("1080p", "720p"), "dashcam_source": ("pi", "usb")}
 SECRETS = ("anthropic_key", "checkin_ntfy_token")
 
 
