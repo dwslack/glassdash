@@ -176,20 +176,22 @@ def create_app(
         cleared = await d.clear()
         return {"cleared": cleared, **(await d.read())}
 
+    # Trip, score and health endpoints are async on purpose: they share one SQLite connection with the
+    # recorders, which run on the event loop, so keeping them on the loop too means no two threads use it at once.
     @app.get("/api/trips")
-    def list_trips(limit: int = 100):
+    async def list_trips(limit: int = 100):
         out = need_trips().list(limit)
         return {"trips": scores.for_trips(out) if scores else out}
 
     @app.get("/api/trips/{trip_id}")
-    def get_trip(trip_id: int):
+    async def get_trip(trip_id: int):
         t = need_trips().get(trip_id)
         if t is None:
             raise HTTPException(404, "no such trip")
         return scores.for_trips([t], with_events=True)[0] if scores else t
 
     @app.get("/api/scores/summary")
-    def score_summary():
+    async def score_summary():
         """Driving score for the last 7 days and the 7 before, for the Trips page."""
         if scores is None:
             raise HTTPException(503, "driving score not enabled")
@@ -200,19 +202,19 @@ def create_app(
                 "last_week": scores.summary(recent, now - 2 * week, now - week)}
 
     @app.get("/api/health")
-    def health_report():
+    async def health_report():
         if health is None:
             raise HTTPException(503, "health trends not enabled")
         return health.report()
 
     @app.delete("/api/trips/{trip_id}")
-    def delete_trip(trip_id: int):
+    async def delete_trip(trip_id: int):
         if not need_trips().delete(trip_id):
             raise HTTPException(404, "no such trip")
         return {"ok": True}
 
     @app.post("/api/counters/{name}/reset")
-    def reset_counter(name: str):
+    async def reset_counter(name: str):
         if name not in COUNTERS:
             raise HTTPException(404, "no such counter")
         need_trips().reset_counter(name)

@@ -56,7 +56,12 @@ export function evaluate(s: Snapshot): Alert[] {
   } else { blinkerSince.L = blinkerSince.R = undefined; }
 
   // Health trends: something drifting from this truck's own baseline (computed on dashd).
-  for (const h of s.health?.drifting ?? []) add(h.id, "warn", h.text);
+  // Trans temp is judged per load band; one banner is enough when several bands drift together.
+  let transShown = false;
+  for (const h of s.health?.drifting ?? []) {
+    if (h.id.startsWith("health_trans_")) { if (transShown) continue; transShown = true; add("health_trans", "warn", h.text); }
+    else add(h.id, "warn", h.text);
+  }
 
   if (s.mil?.mil) add("mil", "warn", `Check engine light is on (${s.mil.count} code${s.mil.count === 1 ? "" : "s"}). See Diagnostics.`);
   return out;
