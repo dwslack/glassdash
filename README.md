@@ -19,7 +19,7 @@ Runs entirely on a laptop, no hardware:
 - Diagnostics page: check-engine status, stored / pending / permanent trouble codes from the ECM and TCM with short descriptions, a Clear button, and every live signal with value, age, missed polls and a 60 s trend. The sim reports P0171, P0300, P0420 (stored), P0442 (pending) and P0420 (permanent).
 - Alerts: banners for overheating coolant or trans, not charging / high voltage, low oil pressure, hot oil, and the check-engine light. Warnings can be tapped away for 10 minutes; critical ones stay. Test them in the sim from the Home page's Test scenarios, or start in one with `just sim --scenario lowvolt` (or `overheat`, `oilpressure`).
 
-- Home page: a launcher with a tile for each dash view (Drive, Tow, Economy, All gauges, Big map), Navigate, Truck, Trips, Diagnostics, Map a signal and Settings, each with a live hint. When dashd runs the simulator it also has **Test scenarios** that switch live, with no restart, on every screen: Normal drive, Towing up a pass, Overheating, Not charging, Low oil pressure, Parked (key off), Night drive, plus a route picker.
+- Home page: a launcher with a tile for each dash view (Drive, Tow, Economy, All gauges, Big map), Navigate, Truck, Trips, Diagnostics, Fuel log, Service, Map a signal and Settings, each with a live hint. When dashd runs the simulator it also has **Test scenarios** that switch live, with no restart, on every screen: Normal drive, Towing up a pass, Overheating, Not charging, Low oil pressure, Parked (key off), Night drive, plus a route picker.
 
 - Settings page: night mode (auto at dusk for the truck's GPS position, or on/off) with adjustable dimming, a beep for critical alerts, tank size, fuel calibration factor, and every alert threshold. Saved by dashd in `data/settings.json`, so the Pi screen and the iPad share them.
 
@@ -60,7 +60,21 @@ These signals aren't on the OBD diagnostic bus. They're on GM's **single-wire CA
 - Distance is integrated from OBD vehicle speed; fuel from MAF assuming a stoichiometric mix (MAF / 14.7 / 745 g/L). That's accurate at cruise and reads somewhat low under heavy load or towing, when the engine runs rich. Calibrate against a few fill-ups once the truck is connected.
 - A drive ends 20 s after the ECM stops answering (or RPM drops under 300). Drives that never moved are dropped.
 - Everything is checkpointed to SQLite every 15 s, so a power cut at key-off loses at most 15 s. Real drives go to `data/trips.db`, sim drives to `data/trips-sim.db` (`--data` to move them).
-- To calibrate fuel: after a fill-up, divide litres pumped by litres the dash logged since the last fill, and enter that as Fuel calibration in Settings.
+- Fuel calibration is automatic: log each fill-up on the **Fuel log** page (litres, optional price and odometer, full or partial). After each full fill the dash compares litres pumped with the raw litres it logged since the last full fill (partial fills in between are added in) and sets Fuel calibration in Settings to the average of the last 3 good tanks. Tanks where the dash logged under 15 L, the factor is outside 0.5 to 1.5, or the odometer shows the dash missed over 15 % of the driving are listed but skipped. Turn "Update automatically" off on that page to keep a manual value. The simulator works the factor out but never writes it to Settings.
+
+### Odometer, engine hours and service
+
+- A 2011 GM truck doesn't report its odometer or engine hours over standard OBD, so dashd keeps lifetime meters of its own (distance from OBD speed, raw fuel from MAF, engine run time) and ties them to the cluster with readings you type in: on the Service page, at a fill-up, or when logging a service. Two odometer readings 200 km or more apart also give a speed correction (tire size), applied from then on.
+- **Service** page: oil, tire rotation, filters, trans, front and rear diff, transfer case, coolant, spark plugs and brake fluid, each due by km, engine hours or months, whichever is first. The starting intervals are severe-service (towing) figures for a gas GM HD truck: check the owner's manual and edit them. Tap Done to log a service (date, odometer, hours, cost, note); for a service done before the dash, set its date and odometer. Items never logged show "Not tracked yet".
+- Overdue items show as a warning banner while the truck is stopped (tap hides it for 12 h); the Home tile shows what's next.
+- All of it lives in the trip database, so sim fill-ups and services stay in `trips-sim.db`.
+
+### Logbook export
+
+- On the Trips page, tag each drive Personal or Business with a purpose (recent purposes are offered), and fix the From/To names if needed.
+- **Export logbook** gives a CSV or a printable PDF for any date range, optionally business trips only: date, start and end time, from, to, purpose, type, odometer start and end, km, plus the period's odometer readings, total and business km and business share, laid out for a CRA vehicle logbook. Open the PDF on the iPad and share or print it from there.
+- From/To names come from offline reverse geocoding: a saved place (Home, Shop) within 250 m, else the nearest business or address, street, or town from the offline place index (`just nav-data`). The first export after building the index spends a few seconds indexing it (`data/nav/places-geo.db`). Without the index, coordinates are shown.
+- Odometer figures are only as good as the last reading typed in. If the dash started counting partway through the period, the PDF gives its first figure and the date.
 - Range = fuel level x tank (98 L, set in Settings) / economy, using this drive once it has 5 km, else Trip A, else 14 L/100 km.
 
 ## Roadmap
@@ -170,6 +184,8 @@ lines to add. See [CONTRIBUTING.md](CONTRIBUTING.md) for adding a vehicle and ma
 ```
 backend/dashd/      pids.py (PID table + decoding), obd.py (poller), bus.py (latest values),
                     trips.py (drive log + Trip A/B), fuel.py (MAF to fuel flow),
+                    meter.py (odometer + engine hours), fillups.py (fuel calibration),
+                    maintenance.py, export.py + pdf.py (logbook), upkeep.py (their API),
                     dtc.py + diag.py (trouble codes), isotp.py (multi-frame replies),
                     body.py (single-wire CAN body signals), gpsd.py (real GPS on the Pi),
                     server.py (HTTP + WebSocket), sim/ (vehicle model, fake ECUs, fake GPS)
