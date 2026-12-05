@@ -17,7 +17,9 @@ Runs entirely on a laptop, no hardware:
 - Trips: every drive (engine on to engine off) is logged with distance, time, fuel used, L/100 km and its route, and there are resettable Trip A / Trip B counters. The dash shows instant and per-drive economy and range to empty. Every third loop the sim parks with the engine off for 40 s, so drives start and end.
 
 - Diagnostics page: check-engine status, stored / pending / permanent trouble codes from the ECM and TCM with short descriptions, a Clear button, and every live signal with value, age, missed polls and a 60 s trend. The sim reports P0171, P0300, P0420 (stored), P0442 (pending) and P0420 (permanent).
-- Alerts: banners for overheating coolant or trans, not charging / high voltage, low oil pressure, hot oil, and the check-engine light. Warnings can be tapped away for 10 minutes; critical ones stay. Test them in the sim with `just sim --scenario lowvolt` (or `overheat`, `oilpressure`).
+- Alerts: banners for overheating coolant or trans, not charging / high voltage, low oil pressure, hot oil, and the check-engine light. Warnings can be tapped away for 10 minutes; critical ones stay. Test them in the sim from the Home page's Test scenarios, or start in one with `just sim --scenario lowvolt` (or `overheat`, `oilpressure`).
+
+- Home page: a launcher with a tile for each dash view (Drive, Tow, Economy, All gauges, Big map), Navigate, Truck, Trips, Diagnostics, Map a signal and Settings, each with a live hint. When dashd runs the simulator it also has **Test scenarios** that switch live, with no restart, on every screen: Normal drive, Towing up a pass, Overheating, Not charging, Low oil pressure, Parked (key off), Night drive, plus a route picker.
 
 - Settings page: night mode (auto at dusk for the truck's GPS position, or on/off) with adjustable dimming, a beep for critical alerts, tank size, fuel calibration factor, and every alert threshold. Saved by dashd in `data/settings.json`, so the Pi screen and the iPad share them.
 
@@ -147,7 +149,7 @@ from Settings. Temperatures show "warming up" in blue when cold, plus this drive
 **Long-press any gauge** to pick what that spot shows. Choices are saved in `data/settings.json`, so the iPad and
 the Pi agree, and "Reset view" puts a view back. When the transmission passes its warning temperature and trans temp
 isn't on screen, the dash switches to the Tow view once. You can turn that off in Settings.
-`just sim --scenario towing` heats the trans to try it.
+The "Towing up a pass" scenario on the Home page (or `just sim --scenario towing`) heats the trans to try it.
 
 ## Vehicles
 

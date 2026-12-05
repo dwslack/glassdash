@@ -18,14 +18,21 @@ export function sunAltitude(lat: number, lon: number, date: Date): number {
 
 let nightNow = false;
 export const isNight = () => nightNow;
+let forced = false; // the sim's "Night drive" scenario
+let rerun: (() => void) | null = null;
+export function forceNight(on: boolean): void {
+  if (on === forced) return;
+  forced = on;
+  rerun?.();
+}
 
 // Night mode: a dimming overlay plus a warmer, lower-contrast palette (class on <body>).
 // The overlay is cheaper on an iPad than a CSS filter over the WebGL map.
 export function mountNight(overlay: HTMLElement): (fix: Fix | null) => void {
   let lastFix: Fix | null = null;
   const update = () => {
-    let night = settings.night === "on";
-    if (settings.night === "auto") {
+    let night = forced || settings.night === "on";
+    if (!forced && settings.night === "auto") {
       // Without a GPS fix, fall back to Lower Mainland coordinates.
       const lat = lastFix?.lat ?? 49.1, lon = lastFix?.lon ?? -122.6;
       night = sunAltitude(lat, lon, new Date()) < -3; // civil dusk-ish: headlights on
@@ -34,6 +41,7 @@ export function mountNight(overlay: HTMLElement): (fix: Fix | null) => void {
     document.body.classList.toggle("night", night);
     overlay.style.opacity = night ? String(1 - settings.night_brightness) : "0";
   };
+  rerun = update;
   onSettings(update);
   setInterval(update, 60_000);
   let haveFix = false;

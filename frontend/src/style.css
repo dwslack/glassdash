@@ -358,3 +358,27 @@ body:has(#voice-bubble:not([hidden])) #alerts { bottom: 240px; }
 .learn pre { background: #0d131a; border: 1px solid #2a3540; border-radius: 8px; padding: 12px; overflow: auto; font-size: 13px; }
 .learn .err { color: var(--bad); margin-top: 10px; }
 .setting select.wide { width: min(340px, 50vw); }
+
+/* Home: launcher tiles + sim scenarios */
+#home { height: calc(100% - 32px); overflow: auto; }
+.home-inner { max-width: 1100px; margin: 0 auto; padding: 8px 16px 40px; }
+.home-inner h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim); margin: 18px 0 8px; }
+.home-inner h3 span { text-transform: none; letter-spacing: 0; color: var(--warn); border: 1px solid #4a3a14; border-radius: 4px; padding: 1px 6px; margin-left: 6px; font-size: 11px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.tile { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 108px; padding: 14px;
+  background: #0d131a; border: 1px solid #1c2530; border-radius: 10px; color: var(--fg); text-align: left; font: inherit; cursor: pointer; }
+.tile:active { background: #141b23; }
+.tile svg { width: 30px; height: 30px; fill: none; stroke: var(--accent); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tile b { font-size: 17px; font-weight: 600; }
+.tile small { font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; min-height: 1.2em; }
+.scen-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.scen-list button { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; text-align: left; font: inherit; cursor: pointer;
+  background: #0d131a; border: 1px solid #1c2530; border-radius: 8px; color: var(--fg); }
+.scen-list button b { font-size: 15px; font-weight: 600; }
+.scen-list button small { font-size: 12px; color: var(--dim); line-height: 1.35; }
+.scen-list button.on { border-color: var(--accent); background: #0b1a26; }
+.scen-list button.on b::after { content: "  ● on"; color: var(--accent); font-size: 12px; font-weight: 500; }
+.scen-route { margin-top: 12px; font-size: 14px; color: var(--dim); }
+.scen-route select { margin-left: 8px; background: #0d131a; color: var(--fg); border: 1px solid #243040; border-radius: 4px; padding: 6px 8px; font-size: 14px; }
+.scen-note { font-size: 12px; color: var(--dim); margin-top: 12px; }
+.scen-note code { color: var(--fg); }

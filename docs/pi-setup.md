@@ -175,10 +175,12 @@ Bluetooth to the speakerphone, and phone calls through it, are not set up: USB n
 With no truck (or no HAT yet), switch dashd to the built-in simulator: a fake truck driving a loop with fake GPS, so every gauge, the map and trips move.
 
 ```sh
-ssh -t pi@glassdash.local 'sudo glassdash-mode sim'          # or: sudo glassdash-mode sim towing  (overheat, lowvolt, oilpressure)
+ssh -t pi@glassdash.local 'sudo glassdash-mode sim'          # or start in a scenario: sudo glassdash-mode sim towing
 ssh -t pi@glassdash.local 'sudo glassdash-mode real'         # back to the truck's CAN bus + USB GPS
 ssh pi@glassdash.local glassdash-mode                        # which one is on
 ```
+
+Once the sim is running, the **Home** tab (https://glassdash.local:8000/#home) has Test scenarios that switch live with no restart: normal, towing, overheat, not charging, low oil pressure, parked (key off) and night, plus a route picker.
 
 Sim drives go to `trips-sim.db`, so they never mix with real trips. **Switch back to `real` before the truck install**: the self-check's CAN and GPS lines only mean anything in real mode.
 

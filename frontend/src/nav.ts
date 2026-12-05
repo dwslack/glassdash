@@ -152,6 +152,7 @@ export function mountNav(
     } catch { msg.textContent = "Navigation needs dashd running."; }
   };
   button.onclick = () => setPanel(panel.hidden);
+  window.addEventListener("glassdash:navigate", () => { if (panel.hidden) setPanel(true); }); // the Home page's Navigate tile
 
   let timer: number | undefined;
   input.addEventListener("input", () => {

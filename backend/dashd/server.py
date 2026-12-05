@@ -17,6 +17,7 @@ from .assistant import Assistant
 from .learn import Learner, Tap, snippet
 from .vehicles import Profile, ProfileError, list_profiles, load_profile
 from .settings import Settings, mask
+from .sim import scenarios
 from .sim.route import Route, list_tracks, track_path
 from .trips import COUNTERS, TripLog
 
@@ -263,6 +264,25 @@ def create_app(
             raise HTTPException(404, str(e))
         v.set_route(route)
         return {"ok": True, "current": route.file, "name": route.name}
+
+    @app.get("/api/sim/scenarios")
+    def sim_scenarios():
+        v = getattr(app.state, "vehicle", None)
+        return {"sim": v is not None, "current": v.scenario_id if v is not None else None,
+                "scenarios": [scenarios.as_dict(s) for s in scenarios.SCENARIOS]}
+
+    @app.post("/api/sim/scenario")
+    def set_sim_scenario(body: dict):
+        v = getattr(app.state, "vehicle", None)
+        if v is None:
+            raise HTTPException(409, "not running the simulator")
+        try:
+            s = scenarios.get(str(body.get("id", "")))
+        except KeyError as e:
+            raise HTTPException(404, str(e.args[0]))
+        scenarios.apply(v, s)
+        sig.sim = {"scenario": v.scenario_id, "key_off": v.key_off, "night": v.night}
+        return {"ok": True, "current": s.id, "scenario": scenarios.as_dict(s)}
 
     def need_nav() -> NavService:
         n = nav or getattr(app.state, "nav", None)
