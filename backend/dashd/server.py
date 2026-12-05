@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response, WebSocket, WebSocketDisconnect
@@ -22,6 +23,7 @@ from .sim.route import Route, list_tracks, track_path
 from .trips import COUNTERS, TripLog
 
 PUSH_HZ = 20
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # iPad home-screen app manifest
 
 
 def create_app(
