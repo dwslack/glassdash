@@ -93,6 +93,9 @@ class NavService:
     def route_points(self) -> list[list[float]]:
         return [list(p) for p in self.nav.route.points] if self.nav else []
 
+    def route_steps(self) -> list[dict]:
+        return self.nav.route.step_list() if self.nav else []
+
     async def _reroute(self) -> None:
         self.rerouting = True
         try:

@@ -198,6 +198,18 @@ body.night .slot { background: #0c0a08; }
 #nav-bar button { background: #16202a; color: var(--fg); border: 1px solid #2a3540; border-radius: 8px; padding: 8px 12px; font-size: 15px; }
 #nav-bar button.off { color: var(--dim); }
 #nav-bar button.end { color: #ff8080; border-color: #5a2a2a; }
+#nav-bar button.on { border-color: #34d17a; color: #34d17a; }
+#nav-banner { cursor: pointer; }
+#nav-steps { position: absolute; right: 10px; top: 70px; z-index: 4; width: min(460px, 62%); max-height: calc(100% - 210px); overflow-y: auto;
+  margin: 0; padding: 4px 0; list-style: none; background: #0d131af5; border: 1px solid #2a3540; border-radius: 10px; box-shadow: 0 4px 16px #0008; }
+#nav-steps li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid #1c2630; font-size: 16px; }
+#nav-steps li:last-child { border-bottom: none; }
+#nav-steps li.next { background: #0e3b22; }
+#nav-steps li .icon { flex: none; display: flex; color: #fff; }
+#nav-steps li .what { flex: 1; min-width: 0; }
+#nav-steps li em { flex: none; font-style: normal; color: var(--dim); font-variant-numeric: tabular-nums; }
+#nav-steps li.none { color: var(--dim); }
+#nav-steps .exitno { display: inline-block; background: #f5c400; color: #111; font-size: 12px; font-weight: 700; padding: 0 5px; border-radius: 4px; margin-right: 6px; }
 body:has(#nav-banner:not([hidden])) #truck-mini { top: auto; bottom: 160px; }
 body:has(#nav-bar:not([hidden])) #alerts { bottom: 104px; }
 body:has(#nav-banner:not([hidden])) #map-note { top: auto; bottom: 70px; left: 96px; }
