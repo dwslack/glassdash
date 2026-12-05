@@ -11,27 +11,46 @@ strand touching a metal bracket blows the fuse at best.
 |---|---|
 | ![Top](img/top.png) | ![Base](img/base-inside.png) |
 
-## Board size is NOT verified
+## Board size
 
-The default numbers are placeholders. Seller listings for this board (an
-XY-LJ02-style DC 6-30 V timer relay with LCD and four buttons) disagree:
-one says 80 x 38.3 x 19 mm, another 71 x 39 x 25 mm, and none publish hole
-positions or a terminal drawing. **Measure your board and edit the MEASURE
-block in `drok_enclosure.scad` before printing.** You need:
+Read from photos of a real board with a ruler and Mitutoyo calipers
+(Dec 2026), good to about +/- 0.5 mm:
 
-1. Board length and width (`board_l`, `board_w`)
-2. Height of the tallest part above the PCB, usually the relay or the
-   terminal blocks (`comp_h`), and solder-pin height below it (`under_h`)
-3. Mounting hole centres from the lower-left corner, and hole diameter
-   (`board_holes`, `board_hole_d`). If there are no usable holes, set
-   `mount = "rails"`: the board rests on edge rails and posts on the lid
-   clamp it down.
-4. LCD glass position and size (`lcd_pos`, `lcd_size`)
-5. Which ends the terminals are on (`slot_left`, `slot_right`; turn off or
-   move a slot if one end has no wires)
+| | |
+|---|---|
+| Board | 80 x 38.3 mm, 1.6 mm PCB |
+| Mounting holes | 4x ~3 mm, centres ~72 mm apart lengthwise, ~32 mm across |
+| Tallest part | SRD-05VDC relay, ~15.3 mm above the PCB |
+| Power end | 5-way terminal: supply +/- and trigger |
+| Relay end | 3-way terminal: NO / COM / NC |
+| Buttons | STOP, SET, UP, DOWN along one long edge |
+| Micro USB | on the other long edge, not used (box has no hole for it) |
 
-The STLs in `stl/` are built from the placeholder numbers. They are there
-to look at, not to print blind.
+The board is held with M2.5 self-tapping screws in 3 mm holes, which
+leaves a little slack if the hole spacing is off by a fraction of a mm.
+If your board differs, edit the MEASURE block in `drok_enclosure.scad`,
+or set `mount = "rails"` (board rests on edge rails, lid posts clamp it,
+holes not used).
+
+Worth a quick check before the real print: print only the bottom 8 mm of
+the base (most slicers can cut a model) and set the board on the
+standoffs.
+
+## Why not inside the Pi case
+
+Stacking the DROK on the CAN HAT inside the KKSB case was tried on the
+bench. It does not work well:
+
+- The relay stands ~17 mm above the PCB and the board would sit above the
+  HAT's stacking-header pins, so the KKSB lid cannot close.
+- It puts constant-12 V screw terminals right over the 3.3 V GPIO header.
+  One loose strand there kills the Pi.
+- It covers the Active Cooler's air path and the HAT's CAN terminals.
+- Anyone changing the delay or a fuse has to open the computer.
+
+A separate box keeps 12 V wiring away from the Pi. To keep the two
+together, Dual Lock this box to the side of the KKSB case, not its
+vented top.
 
 ## Features
 
@@ -48,13 +67,13 @@ to look at, not to print blind.
 - LCD window with a pocket on the inside for a 1 mm clear sheet
   (PETG, acrylic or polycarbonate offcut, held with a drop of CA or
   silicone). Or `lid_style = "solid"` and print the lid in clear PETG.
-- Optional button holes (`button_holes = true`) once you have measured the
-  button positions. Otherwise take the lid off to change the delay; it is
-  set once.
+- Button holes over STOP / SET / UP / DOWN, so the delay can be changed
+  with a pen or hex key without opening the box (`button_holes = false`
+  to close them).
 - Flat back for 3M Dual Lock. Optional screw ears (`mount_ears = true`).
-- "12V RELAY" debossed on the lid.
+- "12V" debossed on the lid over the relay.
 
-Outside size with the placeholder numbers: about 105 x 45 x 29 mm.
+Outside size: about 105 x 45 x 29 mm.
 
 ## Printing
 

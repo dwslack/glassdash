@@ -3,9 +3,9 @@
 // COM/NO/NC). Parametric: change the numbers in the MEASURE block to
 // match your board, then export the base and lid.
 //
-// IMPORTANT: the board numbers below are PLACEHOLDERS from seller listings
-// (about 80 x 38.5 mm, ~19 mm tall). Listings disagree and none publish a
-// dimensioned drawing. Measure your board with calipers before printing.
+// The board numbers below were read from photos of a real board with a
+// ruler and calipers (80 x 38.3 mm, holes ~72 x 32 mm apart). Check yours
+// with a test print of the base first: see README.
 //
 // Export:
 //   openscad -D 'part="base"' -o base.stl drok_enclosure.scad
@@ -17,28 +17,31 @@
 // Base prints open side up, lid prints outside face down. No supports.
 //
 // Hardware: 4x M3 x 10 self-tapping (or M3 machine screws into heat-set
-// inserts, set use_inserts=true), plus 4x M3 x 6 (or M2.5) screws for the
+// inserts, set use_inserts=true), plus 4x M2.5 x 6 self-tapping screws for the
 // board if mount="screws". Back is flat for 3M Dual Lock.
 
 part = "exploded";
 
-/* ===================== MEASURE (placeholders) ===================== */
-board_l      = 80.0;   // board length, along the terminal ends (mm)
-board_w      = 38.5;   // board width (mm)
+/* ===================== MEASURE ===================== */
+// Read from David's caliper + ruler photos of his board (Dec 2026).
+// Good to about +/- 0.5 mm. Board coordinates: x along the length from
+// the power end (5 terminals: +/- supply and trigger), y across from the
+// button edge. The relay end has the 3 NO/COM/NC terminals.
+board_l      = 80.0;   // board length (ruler)
+board_w      = 38.3;   // board width (ruler)
 board_t      = 1.6;    // PCB thickness
-comp_h       = 17.5;   // tallest part above the PCB top (relay/terminals/LCD)
-under_h      = 3.0;    // solder-pin height under the PCB
+comp_h       = 17.5;   // tallest part above the PCB top: the SRD-05VDC relay (~15.3) + margin
+under_h      = 2.5;    // solder-pin height under the PCB
 
-// Board mounting holes, measured from the board's lower-left corner
-// (looking at the component side, terminals at the left/right ends).
-board_holes  = [[3, 3], [board_l-3, 3], [3, board_w-3], [board_l-3, board_w-3]];
+// Mounting holes: centres ~72 mm apart lengthwise, ~32 mm across (caliper).
+board_holes  = [[4, 3.15], [76, 3.15], [4, 35.15], [76, 35.15]];
 board_hole_d = 3.0;
 
-// LCD position and size (board coordinates, lower-left of the glass).
-lcd_pos      = [27, 14];
-lcd_size     = [26, 14];
-// Buttons (board coordinates, centres). Only used if button_holes=true.
-buttons      = [[30, 6], [38, 6], [46, 6], [54, 6]];
+// LCD glass, lower-left corner and size.
+lcd_pos      = [10.5, 13.0];
+lcd_size     = [33.5, 18.5];
+// Buttons STOP, SET, UP, DOWN (centres), along the y=0 edge.
+buttons      = [[14.5, 4.6], [26.3, 4.6], [37.5, 4.6], [49.3, 4.6]];
 
 /* ===================== OPTIONS ===================== */
 mount        = "screws";  // "screws" = standoffs into board holes
@@ -48,7 +51,7 @@ lid_style    = "window";  // "window" = opening + pocket for a clear sheet
 window_margin = 2.0;      // window extra around the LCD
 sheet_t      = 1.0;       // clear sheet thickness (PETG/acrylic/polycarbonate)
 sheet_margin = 3.0;       // sheet overlap past the window edge on each side
-button_holes = false;     // holes over the buttons (poke with a pen)
+button_holes = true;      // holes over the buttons (press with a pen or hex key)
 button_hole_d = 5.0;
 vents        = true;
 zip_anchors  = true;      // zip-tie strain relief bridges at each wire end
@@ -58,8 +61,8 @@ mount_ears   = false;     // screw ears on the ends, as well as Dual Lock
 // terminals drop in and the lid closes the slot.
 // [enabled, centre offset from wall middle, width, depth from rim]
 // Left end: constant 12 V +/- and IGN trigger. Right end: COM / NO out.
-slot_left    = [true, 0, 16, 7];
-slot_right   = [true, 0, 16, 7];
+slot_left    = [true, 0.8, 18, 7];   // power end: 12 V, ground, IGN trigger
+slot_right   = [true, 3.6, 12, 7];   // relay end: COM and NO
 
 /* ===================== SHELL ===================== */
 wall      = 2.4;
@@ -80,7 +83,7 @@ fit_tol   = 0.25;
 
 standoff_h  = mount == "screws" ? max(under_h + 1.5, 4.5) : max(under_h + 1.0, 4.0);
 standoff_od = 6.0;
-board_pilot = 2.5;  // M3 self-tap into PETG; use 2.1 for M2.5
+board_pilot = 2.1;  // M2.5 self-tap into PETG: leaves +/-0.25 mm slack in the 3 mm board holes
 
 $fn = 48;
 
@@ -237,8 +240,9 @@ module lid() {
     if (button_holes)
       for (b = buttons) translate([lidx(bx + b[0]), by + b[1], -1]) cylinder(d=button_hole_d, h=lid_t + 5);
     // label, debossed on the outside face
-    translate([out_l/2, 6.5, -0.01]) mirror([1, 0, 0]) linear_extrude(0.6)
-      text("12V RELAY", size=4, halign="center", valign="center", font="Liberation Sans:style=Bold");
+    // over the relay, clear of the window and button holes
+    translate([lidx(bx + 61), by + 22, -0.01]) mirror([1, 0, 0]) linear_extrude(0.6)
+      text("12V", size=7, halign="center", valign="center", font="Liberation Sans:style=Bold");
   }
 }
 
@@ -251,8 +255,10 @@ module ghost_board() {
     }
     color("dimgray") translate([lcd_pos[0], lcd_pos[1], board_t]) cube([lcd_size[0], lcd_size[1], 6]);
     color("lightskyblue") translate([lcd_pos[0] + 1, lcd_pos[1] + 1, board_t + 6]) cube([lcd_size[0] - 2, lcd_size[1] - 2, 0.2]);
-    color("royalblue") translate([55, board_w - 18, board_t]) cube([16, 15.5, comp_h]);  // relay
-    color("limegreen") for (x = [1, board_l - 8]) translate([x, 6, board_t]) cube([7, board_w - 12, 10]); // terminals
+    color("royalblue") translate([51, 13, board_t]) cube([20, 19, 15.3]);  // relay
+    color("limegreen") translate([0.5, 6.5, board_t]) cube([7.5, 27, 10]);   // 5-way power/trigger
+    color("limegreen") translate([board_l - 8, 14.5, board_t]) cube([7.5, 16.5, 10]); // NO/COM/NC
+    color("darkgreen") for (x = [65, 72]) translate([x, 5, board_t]) cylinder(d=6.3, h=11);  // caps
     color("black") for (b = buttons) translate([b[0], b[1], board_t]) cylinder(d=3.5, h=4);
   }
 }
