@@ -66,7 +66,7 @@ export function mountNav(
       <div class="hint">Or tap the map to drop a pin.</div>
     </div>
     <div id="nav-banner" hidden></div>
-    <ol id="nav-steps" hidden></ol>
+    <div id="nav-steps" hidden><button class="head"><span class="title">Directions</span><span class="count"></span><span class="chev"></span></button><ol></ol></div>
     <div id="nav-bar" hidden><span class="eta"></span><span class="left"></span>
       <button class="list" title="All the turns">Steps</button><button class="mute" title="Voice prompts">Voice on</button><button class="end">End</button></div>`);
   const panel = wrap.querySelector<HTMLElement>("#nav-panel")!;
@@ -76,7 +76,10 @@ export function mountNav(
   const banner = wrap.querySelector<HTMLElement>("#nav-banner")!;
   const bar = wrap.querySelector<HTMLElement>("#nav-bar")!;
   const muteBtn = bar.querySelector<HTMLButtonElement>(".mute")!;
-  const stepsEl = wrap.querySelector<HTMLOListElement>("#nav-steps")!;
+  const stepsEl = wrap.querySelector<HTMLElement>("#nav-steps")!;
+  const stepsList = stepsEl.querySelector("ol")!;
+  const STEPS_KEY = "glassdash.directions.expanded"; // per screen: the iPad and the Pi each remember their own
+  let expanded = localStorage.getItem(STEPS_KEY) === "1";
   const listBtn = bar.querySelector<HTMLButtonElement>(".list")!;
   let steps: NavStep[] = [];
   let lastNav: NavState | null = null;
@@ -201,17 +204,25 @@ export function mountNav(
     if (muted && "speechSynthesis" in window) speechSynthesis.cancel();
   };
   // Step list: every turn still ahead, with the distance to it from where the truck is now.
-  const showSteps = (open: boolean) => {
-    stepsEl.hidden = !open;
-    listBtn.classList.toggle("on", open);
-    if (open && lastNav) renderSteps(lastNav);
+  // Directions panel: always on screen while navigating. Collapsed it shows the next two turns;
+  // expanded, every turn still ahead. Tap its header (or Steps, or the turn banner) to switch.
+  const setExpanded = (on: boolean) => {
+    expanded = on;
+    localStorage.setItem(STEPS_KEY, on ? "1" : "0");
+    stepsEl.classList.toggle("expanded", on);
+    listBtn.classList.toggle("on", on);
+    if (lastNav) renderSteps(lastNav);
   };
-  listBtn.onclick = () => showSteps(stepsEl.hidden);
-  banner.onclick = () => showSteps(stepsEl.hidden);
-  stepsEl.onclick = () => showSteps(false);
+  setExpanded(expanded);
+  stepsEl.querySelector<HTMLButtonElement>(".head")!.onclick = () => setExpanded(!expanded);
+  listBtn.onclick = () => setExpanded(!expanded);
+  banner.onclick = () => setExpanded(!expanded);
   function renderSteps(nav: NavState) {
-    const ahead = steps.filter((s) => s.i > nav.step);
-    stepsEl.innerHTML = ahead.length ? ahead.map((s, k) =>
+    const all = steps.filter((s) => s.i > nav.step);
+    const ahead = expanded ? all : all.slice(0, 2);
+    stepsEl.querySelector(".count")!.textContent = all.length ? `${all.length} turn${all.length === 1 ? "" : "s"} · ${fmtDist(nav.remaining_m)}` : "";
+    stepsEl.querySelector(".chev")!.textContent = expanded ? "▾ Less" : all.length > 2 ? "▸ All" : "";
+    stepsList.innerHTML = ahead.length ? ahead.map((s, k) =>
       `<li class="${k === 0 ? "next" : ""}"><span class="icon">${arrowSvg(s.type, s.modifier, s.exit, 30)}</span>` +
       `<span class="what">${s.exit_number ? `<span class="exitno">Exit ${esc(s.exit_number)}</span>` : ""}${esc(s.instruction || s.name)}</span>` +
       `<em>${fmtDist(Math.max(0, s.at_m - nav.done_m))}</em></li>`).join("")
@@ -228,8 +239,8 @@ export function mountNav(
       const [r, st] = await Promise.all([(await fetch("/api/nav/route")).json(), fetch("/api/nav/steps").then((x) => x.json()).catch(() => ({}))]);
       coords = (r.points ?? []).map(([lat, lon]: [number, number]) => [lon, lat]);
       steps = st.steps ?? [];
-      if (lastNav && !stepsEl.hidden) renderSteps(lastNav);
-    } else showSteps(false);
+      if (lastNav) renderSteps(lastNav);
+    }
     const data = { type: "Feature" as const, properties: {}, geometry: { type: "LineString" as const, coordinates: coords } };
     const src = map.getSource("nav-route") as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(data);
@@ -248,8 +259,9 @@ export function mountNav(
     if (id !== routeId) loadRoute(id);
     banner.hidden = bar.hidden = !nav;
     lastNav = nav ?? null;
-    if (!nav) { lastSpeak = null; stepsEl.hidden = true; return; }
-    if (!stepsEl.hidden) renderSteps(nav);
+    stepsEl.hidden = !nav || !steps.length;
+    if (!nav) { lastSpeak = null; return; }
+    renderSteps(nav);
 
     if (lastSpeak === null) lastSpeak = nav.speak.id; // joining mid-route: don't replay the last prompt
     else if (nav.speak.id !== lastSpeak) { lastSpeak = nav.speak.id; say(nav.speak.text); }
