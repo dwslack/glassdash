@@ -1,5 +1,6 @@
 import maplibregl from "maplibre-gl";
 import { settings } from "./settings";
+import { piSay } from "./voice";
 import { pickTrailer } from "./tow";
 import type { Fix, Hill, NavState } from "./types";
 
@@ -146,7 +147,8 @@ export function mountNav(
   }
 
   const say = (text: string) => {
-    if (muted || !settings.voice || !("speechSynthesis" in window) || !text) return;
+    if (muted || !settings.voice || !text) return;
+    if (piSay(text) || !("speechSynthesis" in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = "en-CA";

@@ -62,7 +62,7 @@ export async function mountMap(container: HTMLElement, note: HTMLElement, toggle
   mountStreetView(map, document.getElementById("sv-toggle") as HTMLButtonElement, document.getElementById("sv-panel")!, () => last);
   const updateNav = mountNav(map, container.parentElement!, document.getElementById("nav-toggle") as HTMLButtonElement, () => last);
 
-  mountVoice(container.parentElement!);
+  void mountVoice(container.parentElement!);
 
   // Free look: any pan, zoom, rotate or tilt by hand stops the map following the truck until Recenter.
   let free = false;

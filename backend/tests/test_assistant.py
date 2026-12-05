@@ -44,7 +44,9 @@ def test_local_commands():
     assert run(a.handle("stop navigation"))["reply"] == "Navigation stopped." and nav.nav is None
     assert run(a.handle("stop navigation"))["reply"] == "Navigation isn't running."
     sig.set_gps({"lat": 49.157, "lon": -121.951, "heading": 0, "speed": 0})  # in Chilliwack
-    assert run(a.handle("navigate to tim hortons"))["reply"].startswith("Navigating to Tim Hortons in Chilliwack")
+    out = run(a.handle("navigate to tim hortons"))  # two of them: asks which, nearest first
+    assert out["reply"] == "I found 2 Tim Hortons. One, Chilliwack, 340 metres. Two, Hope, 45 kilometres. Which one?"
+    assert run(a.handle("the first one"))["reply"].startswith("Navigating to Tim Hortons in Chilliwack")
     assert run(a.handle("recenter the map"))["actions"] == ["recenter"]
     assert run(a.handle("Hey truck, zoom in"))["actions"] == ["zoom_in"]
     assert run(a.handle("show diagnostics"))["actions"] == ["show_diagnostics"]
@@ -110,3 +112,56 @@ def test_api_key_is_masked(tmp_path):
     assert s["anthropic_key"].endswith("secretsecret-WXYZ") and s["voice"] is False
     assert mask({"anthropic_key": ""})["anthropic_key"] == ""
     assert client.post("/api/assistant", json={"text": "recenter"}).json()["actions"] == ["recenter"]
+
+
+def chain_setup():
+    from test_nav import chain_places
+    sig = SignalBus()
+    sig.set_gps({**fix_at(route(), 0, speed=0), "lat": 49.13, "lon": -122.33})
+    nav = NavService(sig, None, router=FakeRouter(), places=chain_places(), favorites=Favorites(None))
+    return sig, nav, Assistant(sig, Settings(None), nav=nav)
+
+
+def test_navigate_offers_choices():
+    sig, nav, a = chain_setup()
+    out = run(a.handle("Navigate to Best Buy"))
+    assert out["source"] == "local" and nav.nav is None              # asks instead of guessing
+    assert out["reply"].startswith("I found 4 Best Buys. One, ") and out["reply"].endswith("Which one?")
+    cities = [c["city"] for c in out["choices"]]
+    assert len(cities) == 4 and out["choices"][0]["distance_m"] <= out["choices"][1]["distance_m"]
+    out = run(a.handle("The second one."))
+    assert out["reply"].startswith("Navigating to Best Buy") and nav.nav is not None
+    assert a.choices == []
+
+    a.nav.stop()
+    out = run(a.handle("take me to best buy"))
+    i = [c["city"] for c in out["choices"]].index("Langley")
+    out = run(a.handle("Langley"))
+    assert "Langley" in out["reply"] and nav.nav is not None
+
+    run(a.handle("navigate to best buy"))
+    assert run(a.handle("never mind"))["reply"] == "Okay." and a.choices == []
+    out = run(a.handle("", choice=2))                                  # a tap after the list is gone
+    assert "expired" in out["reply"]
+
+    run(a.handle("navigate to best buy"))
+    out = run(a.handle("", choice=3))                                  # a tap on the list
+    assert out["reply"].startswith("Navigating to Best Buy")
+
+
+def test_navigate_in_town():
+    sig, nav, a = chain_setup()
+    out = run(a.handle("Navigate to Best Buy in Vancouver"))
+    assert "choices" in out and {c["city"] for c in out["choices"]} == {"Vancouver"}
+    out = run(a.handle("number 1"))
+    assert out["reply"].startswith("Navigating to Best Buy in Vancouver")
+    # A single match just goes.
+    assert run(a.handle("navigate to best buy in langley"))["reply"].startswith("Navigating to Best Buy in Langley")
+
+
+def test_choice_endpoint():
+    sig, nav, a = chain_setup()
+    c = TestClient(create_app(sig, nav=nav))
+    c.app.state.assistant = a
+    out = c.post("/api/assistant", json={"text": "navigate to best buy"}).json()
+    assert len(out["choices"]) == 4

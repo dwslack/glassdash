@@ -49,13 +49,14 @@ DASH_VIEWS = {"drive": "drive", "driving": "drive", "tow": "tow", "towing": "tow
 SYSTEM = """You are the voice assistant built into the glass dash of the driver's {vehicle}. \
 They are usually driving.
 
-Your reply is read aloud by the iPad. Answer in one or two short sentences of plain speech: no markdown, \
+Your reply is read aloud. Answer in one or two short sentences of plain speech: no markdown, \
 no lists, no symbols that read badly aloud. Use metric units and say them as words ("92 degrees", "14.1 volts").
 
 Never guess a reading: get live values from the tools. Say so if a value is stale or missing (the truck may be \
 off). For warnings, say what matters for the drive right now. You can start or stop navigation, search places \
 and change what the screen shows. Saved places such as Home come back from search_places with kind "saved". \
-If a search is ambiguous, pick the nearest sensible match and say which one you chose. You cannot clear \
+If several places share the name (a chain store, a street in several towns), list up to three by town and \
+distance and ask which one; the driver answers with a number or a town. You cannot clear \
 trouble codes; tell them to use the Diagnostics page for that."""
 
 TOOLS: list[dict] = [
@@ -100,6 +101,23 @@ def _fmt_clock(ts: float) -> str:
     return time.strftime("%-I:%M %p", time.localtime(ts))
 
 
+CHOICE_TTL_S = 90
+MAX_CHOICES = 4
+WORDS = ["one", "two", "three", "four"]
+ORDINALS = [("1", "1st", "one", "first"), ("2", "2nd", "two", "second", "to", "too"),
+            ("3", "3rd", "three", "third"), ("4", "4th", "four", "fourth", "for")]
+
+
+def _plural(name: str) -> str:
+    return name if name.lower().endswith("s") else name + "s"
+
+
+def _where(p: dict) -> str:
+    d = p.get("distance_m")
+    km = "" if d is None else (f"{d / 1000:.0f} kilometres" if d >= 10000 else _fmt_dist(d))
+    return ", ".join(x for x in (p.get("city"), km) if x) or p["name"]
+
+
 def _fmt_dist(m: float) -> str:
     return f"{m / 1000:.1f} kilometres" if m >= 1000 else f"{round(m / 10) * 10:.0f} metres"
 
@@ -116,6 +134,8 @@ class Assistant:
         self._client = client
         self._client_key = None
         self.history: list[dict] = []
+        self.choices: list[dict] = []   # places offered after "navigate to <a chain>", waiting for "the second one"
+        self.choices_at = 0.0
         self.last_used = 0.0
 
     # ---------- answers without the internet ----------
@@ -136,6 +156,15 @@ class Assistant:
         t = text.lower().strip().rstrip(".!?")
         t = re.sub(r"^(hey |ok |okay )?(truck|dash|glass ?dash)[, ]+", "", t)
         t = re.sub(r"^(please |can you |could you )", "", t)
+
+        if self.choices and time.time() - self.choices_at < CHOICE_TTL_S:
+            if re.fullmatch(r"(cancel|never ?mind|none( of (them|those))?|no|stop|forget it)", t):
+                self.choices = []
+                return {"reply": "Okay."}
+            i = self.pick(t)
+            if i is not None:
+                return await self.choose(i)
+        self.choices = []  # anything else moves on
 
         if re.fullmatch(r"(stop|end|cancel|quit|exit)( the)? (navigation|navigating|route|directions|guidance)|stop navigating", t):
             if self.nav is None or self.nav.nav is None:
@@ -177,12 +206,59 @@ class Assistant:
         near = (g["lat"], g["lon"]) if g else None
         hits = [{"name": f["name"], "lat": f["lat"], "lon": f["lon"], "city": "", "kind": "saved"} for f in nav.favorites.match(dest)]
         if not hits and nav.places is not None:
-            hits = nav.places.search(dest, near, 3)
+            hits = nav.places.search(dest, near, 8)
         if not hits:
             if dest == "home":
                 return {"reply": "You haven't saved Home yet. Open Navigate, tap your house on the map and save it as Home."}
             return {"reply": f"I couldn't find {dest}."}
-        p = hits[0]
+        # Several places with the same name (a chain, a street in several towns): ask which one.
+        same = [h for h in hits if h["kind"] != "saved" and h["name"].lower() == hits[0]["name"].lower()]
+        if len(same) > 1:
+            return self.offer(same[:MAX_CHOICES])
+        return await self.go(hits[0])
+
+    def offer(self, places: list[dict]) -> dict:
+        places = sorted(places, key=lambda p: p.get("distance_m") if p.get("distance_m") is not None else 1e12)
+        if self.nav is not None and self.nav.places is not None:  # say which town, even where OSM has none
+            places = [p if p.get("city") else {**p, "city": self.nav.places.nearest_town(p["lat"], p["lon"])}
+                      for p in places]
+        self.choices, self.choices_at = places, time.time()
+        name = places[0]["name"]
+        spoken = ". ".join(f"{WORDS[i].capitalize()}, {_where(p)}" for i, p in enumerate(places))
+        return {"reply": f"I found {len(places)} {_plural(name)}. {spoken}. Which one?",
+                "choices": [{"name": p["name"], "city": p.get("city") or "", "distance_m": p.get("distance_m")}
+                            for p in places]}
+
+    def pick(self, t: str) -> int | None:
+        """Which offered place "the second one", "two", "number 2", "Langley", "the closest" means."""
+        n = len(self.choices)
+        t = re.sub(r"[^\w' ]", "", t).strip()
+        t = re.sub(r"^(the |number |go to |take me to |navigate to |pick |choose )+", "", t)
+        t = re.sub(r"( one| please)+$", "", t).strip()
+        if t in ("closest", "nearest", "first", "1", "1st", "one"):
+            return 0
+        if t in ("last", "furthest", "farthest"):
+            return n - 1
+        for i, words in enumerate(ORDINALS[:n]):
+            if t in words:
+                return i
+        for i, p in enumerate(self.choices):
+            city = (p.get("city") or "").lower()
+            if city and (t == city or re.search(rf"\b{re.escape(city)}\b", t)):
+                return i
+        return None
+
+    async def choose(self, i: int) -> dict:
+        """Navigate to offered place number i (0-based), picked by voice or by a tap on the list."""
+        if not self.choices or not 0 <= i < len(self.choices) or time.time() - self.choices_at > CHOICE_TTL_S:
+            self.choices = []
+            return {"reply": "That list has expired. Ask again."}
+        p = self.choices[i]
+        self.choices = []
+        return await self.go(p)
+
+    async def go(self, p: dict) -> dict:
+        nav = self.nav
         from .nav.service import NavError
         try:
             route = await nav.start({"lat": p["lat"], "lon": p["lon"], "name": p["name"]})
@@ -324,7 +400,9 @@ class Assistant:
         self.history = messages if messages[-1]["role"] == "assistant" else []
         return {"reply": reply or "Done.", "actions": actions}
 
-    async def handle(self, text: str) -> dict:
+    async def handle(self, text: str, choice: int | None = None) -> dict:
+        if choice is not None:  # a tap on one of the offered places
+            return {"actions": [], **(await self.choose(choice)), "source": "local"}
         text = (text or "").strip()[:500]
         if not text:
             return {"reply": "I didn't catch that.", "source": "local"}
