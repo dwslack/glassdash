@@ -16,3 +16,13 @@ gauges:
   redline_rpm: 5600  # unverified: check against the truck's tach
   speed_max: 160
   tank_l: 136        # 36 US gal long-box HD tank; unverified
+# For truck/trailer-aware routing. Figures for a 4WD crew cab long box SRW (auto-data.net); unverified.
+# DRW trucks are about the same length and height. Check the door sticker for GVWR.
+dimensions:
+  length_m: 6.58
+  width_m: 2.44      # with mirrors folded in; tow mirrors extended are wider
+  height_m: 2.0
+  weight_t: 3.3      # 3.05 t curb plus driver, passenger and some gear
+  gvwr_t: 4.99
+  tow_max_t: 5.9     # conventional hitch, with trailer brakes
+  axles: 2

@@ -24,6 +24,9 @@ DEFAULTS: dict = {
     "assistant_model": "claude-haiku-5-5",
     "dash_views": {},         # per dash view, the widgets the user swapped in: {view: {hero, tiles: [...]}}
     "auto_tow_view": True,    # switch to the Tow view when the transmission runs hot
+    "trailer": "",            # id of the trailer being towed (data/trailers.json), "" = none
+    "grade_warn_pct": 6,      # hills this steep or steeper, for 800 m or more, are flagged on the route
+    "grade_voice": True,      # speak a warning before steep descents and long climbs while towing
     "map_view": "north",      # map orientation when not navigating: north (north up) | heading (direction of travel up) | 3d (heading up, tilted)
     "map_view_nav": "3d",     # the same while navigating
 }
@@ -31,7 +34,7 @@ LIMITS = {
     "tank_l": (20, 250), "fuel_cal": (0.5, 1.5), "night_brightness": (0.2, 1.0),
     "coolant_warn": (80, 130), "coolant_bad": (80, 135), "trans_warn": (60, 140), "trans_bad": (60, 150),
     "volts_low": (11, 15), "volts_bad": (10, 14), "volts_high": (14, 17),
-    "oil_pressure_min": (0, 300), "oil_temp_warn": (90, 160),
+    "oil_pressure_min": (0, 300), "oil_temp_warn": (90, 160), "grade_warn_pct": (3, 12),
 }
 MAP_VIEWS = ("north", "heading", "3d")
 CHOICES = {"night": ("auto", "on", "off"), "basemap": ("street", "satellite"),

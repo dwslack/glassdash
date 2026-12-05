@@ -402,6 +402,49 @@ body:has(#voice-bubble:not([hidden])) #alerts { bottom: 240px; }
 .scen-note { font-size: 12px; color: var(--dim); margin-top: 12px; }
 .scen-note code { color: var(--fg); }
 
+/* Towing: grade, trailer, hills on the route */
+.w-grade { height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 3cqh; }
+.w-grade .v { font-size: min(34cqh, 20cqw); font-variant-numeric: tabular-nums; }
+.w-grade svg { width: 100%; height: clamp(10px, 18cqh, 30px); }
+.w-grade .road { stroke: #4a5b6c; stroke-width: 5; stroke-linecap: round; fill: none; vector-effect: non-scaling-stroke; transition: d .4s; }
+.w-grade[data-level="warn"] .road { stroke: var(--warn); }
+.w-grade[data-level="warn"] .note { color: var(--warn); }
+.w-trailer { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 3cqh; }
+.w-trailer .v { font-size: min(26cqh, 14cqw); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-trailer[data-level="off"] { opacity: .6; }
+#picker button small { display: block; color: var(--dim); font-size: 12px; margin-top: 3px; }
+#picker .ft .btn, #picker .ft .empty { align-self: center; color: var(--accent); font-size: 15px; text-decoration: none; }
+#picker .ft .empty { color: var(--dim); }
+#nav-rig { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); margin: 6px 2px 0; }
+#nav-rig span { flex: 1; }
+#nav-rig span:empty + button { display: none; }
+#nav-rig button { background: #16202a; color: var(--fg); border: 1px solid #2a3540; border-radius: 6px; padding: 4px 10px; font-size: 13px; }
+#nav-banner .hill { margin-top: 8px; font-size: 15px; font-weight: 600; padding: 3px 8px; border-radius: 6px; width: fit-content; background: #0006; }
+#nav-banner .hill.descent { background: #f5c400; color: #111; }
+#nav-elev { position: absolute; left: 10px; right: 10px; bottom: 66px; z-index: 3; height: 52px; background: #0d131ad9;
+  border: 1px solid #2a3540; border-radius: 10px; overflow: hidden; }
+#nav-elev svg { width: 100%; height: 100%; display: block; }
+#nav-elev .area { fill: #34d17a22; }
+#nav-elev .ln { fill: none; stroke: #34d17a; stroke-width: 2; vector-effect: non-scaling-stroke; }
+#nav-elev rect.descent { fill: #f5c40040; }
+#nav-elev rect.climb { fill: #8ec5ff26; }
+#nav-elev .here { stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
+#nav-elev .lbl { position: absolute; left: 8px; top: 4px; font-size: 11px; }
+body:has(#nav-elev:not([hidden])) #alerts { bottom: 164px; }
+.trailers .setting.trailer button, .trailers .setting button, .trailer-form .row button { background: #16202a; color: var(--fg); border: 1px solid #2a3540; border-radius: 6px; padding: 6px 12px; font-size: 15px; }
+.trailers small b.warn { color: var(--warn); font-weight: 600; }
+.trailer-form { margin: 0 0 8px 14px; padding-left: 12px; border-left: 2px solid #2a3540; }
+.trailer-form .row { display: flex; gap: 8px; padding: 10px 0; }
+.trailer-form .row span { flex: 1; }
+.trailer-form .row .save { color: #34d17a; border-color: #1f5a37; }
+.trailer-form .row .del { color: #ff8080; border-color: #5a2a2a; }
+.tow-eco { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--dim); margin: 10px 0 4px; }
+.tow-eco b { color: var(--fg); }
+.trip-list small.towed { display: block; color: var(--dim); font-size: 11px; }
+body:has(#nav-elev:not([hidden])) #voice, body:has(#nav-elev:not([hidden])) #voice-bubble,
+body:has(#nav-elev:not([hidden])) #recenter { bottom: 130px; }
+body:has(#nav-elev:not([hidden])) #map-note { bottom: 130px; }
+body:has(#nav-elev:not([hidden])) #truck-mini { bottom: 220px; }
 /* Fuel log and Service pages (fuelPage.ts, servicePage.ts) */
 main.upkeep { display: grid; grid-template-columns: minmax(300px, 36%) 1fr; height: calc(100% - 32px); }
 @media (max-aspect-ratio: 1/1) { main.upkeep { grid-template-columns: 1fr; grid-template-rows: auto 1fr; overflow: auto; } }

@@ -20,6 +20,7 @@ from .diag import Diagnostics
 from . import gpsd
 from .nav.favorites import Favorites
 from .nav.service import NavService
+from .tow import Trailers
 from .obd import Poller
 from .learn import Tap
 from .vehicles import ProfileError, load_profile
@@ -126,7 +127,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
                                   keep_speed=True, loop=False)
 
         app.state.nav = NavService(sig, nav_dir if nav_dir is not None else data_dir / "nav", on_route=follow,
-                                   favorites=favorites)
+                                   favorites=favorites, rig=app.state.rig, settings=settings)
         for what, why in app.state.nav.problems.items():
             log.warning("navigation: %s unavailable: %s", what, why)
         tasks.append(asyncio.create_task(app.state.nav.run(stop)))
@@ -140,7 +141,7 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
         app.state.diag = Diagnostics(poller, sig)
         tasks.append(asyncio.create_task(poller.run(stop)))
         tasks.append(asyncio.create_task(app.state.diag.watch_mil(stop)))
-        tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings).run(stop)))
+        tasks.append(asyncio.create_task(TripRecorder(sig, trip_log, settings, trailer=lambda: app.state.rig()["trailer"]).run(stop)))
         tasks.append(asyncio.create_task(upkeep.meter.run(stop)))
         try:
             yield
@@ -155,7 +156,8 @@ def build(source: str, channel: str, vehicle: str | None, track: Path, data_dir:
             app.state.diag = None
 
     app = create_app(sig, lifespan=lifespan, frontend_dist=ROOT / "frontend" / "dist", track=track, trips=trip_log, pids=pids,
-                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, upkeep=upkeep)
+                     settings=settings, map_dir=data_dir, profile=profile, tap=tap, upkeep=upkeep,
+                     trailers=Trailers(data_dir / "trailers.json"))
     return app
 
 

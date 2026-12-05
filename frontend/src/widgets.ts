@@ -3,6 +3,7 @@ import { num } from "./fmt";
 import { settings } from "./settings";
 import type { Snapshot } from "./types";
 import { vehicle } from "./vehicle";
+import { kg, pickTrailer, tow } from "./tow";
 
 // The dash is built from widgets, each drawn to suit its signal rather than one round dial for everything:
 // a tach arc with the speed inside it, quiet range bars for temperatures, a status pill for the battery,
@@ -349,11 +350,65 @@ const clock: Widget = {
   },
 };
 
+// ---- Towing: the road grade and the hill ahead; the trailer that's hitched up ----
+
+const fmtKm = (m: number) => (m >= 950 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 50) * 50} m`);
+
+const grade: Widget = {
+  key: "grade", name: "Road grade and hills ahead",
+  mount(el) {
+    el.innerHTML = `<div class="w-grade"><div class="top"><span class="lbl">Grade</span><span class="v">--</span></div>
+      <svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path class="road" d="M0 12 L100 12"/></svg>
+      <div class="note"></div></div>`;
+    const root = el.firstElementChild as HTMLElement;
+    const v = root.querySelector<HTMLElement>(".v")!, note = root.querySelector<HTMLElement>(".note")!;
+    const road = root.querySelector<SVGPathElement>(".road")!;
+    return (snap) => {
+      const g = snap.nav?.grade?.now ?? sig(snap, "grade");
+      const hill = snap.nav?.grade?.hill ?? null;
+      v.textContent = g == null ? "--" : `${g > 0.4 ? "▲" : g < -0.4 ? "▼" : ""} ${Math.abs(g).toFixed(0)}%`;
+      const slope = Math.max(-12, Math.min(12, g ?? 0)) * 0.9; // drawn steeper than life so 3 % shows
+      road.setAttribute("d", `M0 ${12 + slope} L100 ${12 - slope}`);
+      let level: Level = g == null ? "off" : Math.abs(g) >= settings.grade_warn_pct ? "warn" : "ok";
+      if (hill) {
+        const what = `${Math.abs(hill.avg_pct).toFixed(0)}% ${hill.kind === "descent" ? "down" : "up"} ${fmtKm(hill.length_m)}`;
+        note.textContent = hill.in_m > 0 ? `${what} · in ${fmtKm(hill.in_m)}` : `${what} · ${fmtKm(hill.left_m)} left`;
+        if (hill.kind === "descent" && hill.in_m < 2000) level = "warn";
+      } else {
+        note.textContent = g == null ? (snap.nav ? "no elevation data" : "needs GPS and elevation data")
+          : snap.nav ? "no steep hills ahead" : "start a route to see hills ahead";
+      }
+      setLevel(root, level);
+    };
+  },
+};
+
+const trailer: Widget = {
+  key: "trailer", name: "Trailer (tap to change)",
+  mount(el) {
+    el.innerHTML = `<button class="w-trailer"><span class="lbl">Trailer</span><span class="v">--</span><span class="note"></span></button>`;
+    const root = el.firstElementChild as HTMLButtonElement;
+    const v = root.querySelector<HTMLElement>(".v")!, note = root.querySelector<HTMLElement>(".note")!;
+    root.onclick = () => pickTrailer();
+    const show = () => {
+      const t = tow?.trailers.find((x) => x.id === tow?.active);
+      const r = tow?.rig;
+      v.textContent = t ? t.name : "None";
+      note.textContent = t && r ? `${kg(t.weight_kg)} · ${r.length_m.toFixed(1)} m · ${r.height_m.toFixed(1)} m high`
+        : "Tap to pick one; routes avoid low bridges for it";
+      setLevel(root, r?.warnings.length ? "warn" : t ? "ok" : "off");
+    };
+    show();
+    return show; // cheap, and picks up a trailer changed on another screen
+
+  },
+};
+
 export const WIDGETS: Widget[] = [
   speedTach, speedBig, coolant, trans, oilTemp, oilPress, volts, fuel, economy,
   barsWidget("engine_load", "Engine load (bars)", "Load"), barsWidget("throttle", "Throttle (bars)", "Throttle"),
   numberWidget("rpm", "RPM with trend", "Engine", "rpm"),
   intake, numberWidget("timing", "Timing advance", "Timing", "°"), numberWidget("maf", "Mass airflow", "MAF", "g/s", 1),
-  numberWidget("baro", "Barometric pressure", "Baro", "kPa"), drive, clock,
+  numberWidget("baro", "Barometric pressure", "Baro", "kPa"), drive, clock, grade, trailer,
 ];
 export const widget = (key: string) => WIDGETS.find((w) => w.key === key);

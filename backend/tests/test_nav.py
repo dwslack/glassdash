@@ -122,7 +122,8 @@ class FakeRouter:
     def __init__(self):
         self.calls = []
 
-    def route(self, origin, dest, heading=None):
+    def route(self, origin, dest, heading=None, costing=("auto", {})):
+        self.costing = costing
         self.calls.append((origin, dest, heading))
         return NavRoute.from_osrm(FIXTURE, dest=dest)
 

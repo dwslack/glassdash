@@ -37,12 +37,13 @@ Starter cranking can pull the battery to 8–9 V, which may drop the 12 V to 5 V
 
 ## 2. New features for a heavy truck
 
-### 2.1 Deeper towing mode
-A Tow view already exists (trans temp first, auto-switch when the trans heats). Extend it:
-- Trailer profiles: name, weight, length, axle count, brake gain note. Pick one at the start of a drive; trips record it.
-- Grade warnings from map elevation: show the grade ahead on the route and warn before long, steep descents.
-- Truck-aware routing: Valhalla's truck costing with height, weight and length from the trailer profile, so routes avoid low clearances, weight limits and steep grades where OSM has the data.
-- Tow-specific economy, kept apart from unloaded economy.
+### 2.1 Deeper towing mode (built, PR #15)
+A Tow view already existed (trans temp first, auto-switch when the trans heats). Now also:
+- Trailer profiles: name, loaded weight, length, height, width, axles, top speed, brake gain note. Pick one in Settings, on the Tow view or in Navigate; trips record it.
+- Grade warnings from map elevation: the route's profile and hills ahead, a spoken warning before steep descents and long climbs while towing, and a live grade gauge (`just nav-elevation`).
+- Truck-aware routing: Valhalla's truck costing with the combined height, weight, length and axles, so routes avoid low clearances, weight limits and (where tiles have elevation) steep grades where OSM has the data.
+- Tow-specific economy, kept apart from unloaded economy on the Trips page.
+- Still to do: check the truck's dimensions against the door sticker, and try it on real BC data and on the Pi.
 
 ### 2.2 Engine and transmission health trends
 - Trend trans temp, coolant, fuel trims (short and long term, per bank), misfire counts per cylinder (Mode 06 / GM Mode 22) and battery voltage, per drive.
