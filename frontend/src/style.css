@@ -394,3 +394,8 @@ body:has(#voice-bubble:not([hidden])) #alerts { bottom: 240px; }
 .scen-route select { margin-left: 8px; background: #0d131a; color: var(--fg); border: 1px solid #243040; border-radius: 4px; padding: 6px 8px; font-size: 14px; }
 .scen-note { font-size: 12px; color: var(--dim); margin-top: 12px; }
 .scen-note code { color: var(--fg); }
+
+#compass { display: flex; align-items: center; gap: 2px; padding: 4px 8px; min-width: 44px; justify-content: center; }
+#compass svg { transition: transform 0.25s linear; }
+#compass span { font-size: 13px; font-weight: 700; }
+#compass span:empty { display: none; }

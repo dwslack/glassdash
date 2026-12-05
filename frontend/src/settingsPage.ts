@@ -7,6 +7,8 @@ const SECTIONS: { title: string; fields: Field[] }[] = [
     { key: "night_brightness", label: "Night brightness", step: 0.05, hint: "0.2 is very dim, 1.0 is no dimming." },
     { key: "alert_sound", label: "Beep on critical alerts", hint: "On the iPad, sound works after you've tapped the screen once." },
     { key: "voice", label: "Spoken turn-by-turn prompts", hint: "Uses the iPad's built-in voice. Turn the iPad volume up; the mute switch silences it." },
+    { key: "map_view", label: "Map orientation", hint: "When not navigating. The compass button on the map switches it too." },
+    { key: "map_view_nav", label: "Map orientation while navigating", hint: "3D tilts the map and looks ahead along the road." },
     { key: "auto_tow_view", label: "Switch to the Tow view when the transmission runs hot", hint: "Only if trans temp isn't already on screen, once per hot spell. Swipe the gauges to change views; long-press a gauge to change what it shows." },
   ] },
   { title: "Fuel", fields: [
@@ -50,6 +52,9 @@ export function mountSettings(root: HTMLElement): void {
       if (f.key === "night") {
         input = document.createElement("select");
         input.innerHTML = `<option value="auto">Auto</option><option value="on">On</option><option value="off">Off</option>`;
+      } else if (f.key === "map_view" || f.key === "map_view_nav") {
+        input = document.createElement("select");
+        input.innerHTML = `<option value="north">North up</option><option value="heading">Direction of travel up</option><option value="3d">3D, direction of travel up</option>`;
       } else if (f.key === "assistant_model") {
         input = document.createElement("select");
         input.innerHTML = `<option value="claude-haiku-5-5">Claude Haiku 5.5 (fastest, cheapest)</option><option value="claude-sonnet-5-5">Claude Sonnet 5.5</option><option value="claude-opus-5-5">Claude Opus 5.5 (best for open questions)</option>`;
