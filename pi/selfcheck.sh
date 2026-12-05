@@ -184,8 +184,9 @@ if [ "$scheme" = https ]; then
 else
   warn "serving plain HTTP: the iPad mic won't work (re-run setup to make a certificate)"
 fi
-[ -f "$DATA/maps/bc.pmtiles" ] && pass "offline map $(du -h "$DATA/maps/bc.pmtiles" | cut -f1)" \
-  || warn "no offline map ($DATA/maps/bc.pmtiles)"
+map="$DATA/maps/offline.pmtiles"; [ -f "$map" ] || map="$DATA/maps/bc.pmtiles"
+[ -f "$map" ] && pass "offline map $(du -h "$map" | cut -f1) ($(cat "$DATA/maps/regions.txt" 2>/dev/null || echo bc))" \
+  || warn "no offline map ($DATA/maps/offline.pmtiles)"
 [ -f "$DATA/nav/tiles.tar" ] && pass "offline routing data present" || warn "no offline routing data ($DATA/nav)"
 
 # ---------------------------------------------------------------------------------------------

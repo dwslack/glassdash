@@ -14,7 +14,7 @@ One script, `pi/setup.sh`, does the install; `glassdash-selfcheck` tells you wha
 - VK-162 USB GPS (u-blox 7) or similar
 - 64 GB high-endurance microSD card
 - On the bench: a USB-C supply that can do 5 A (or your 12 V buck on a bench supply), and Ethernet if you can, so you can stay connected over SSH when the WiFi turns into a hotspot
-- On the Mac: the repo, and ideally the offline map and nav data already built (`just map-bc`, `just map-assets`, `just nav-data`; see the README)
+- On the Mac: the repo, and ideally the offline map and nav data already built (`just map bc`, `just map-assets`, `just nav-data bc`, or a list of regions like `bc ab`; see the README)
 
 ## 1. Flash the card (Mac, Raspberry Pi Imager)
 

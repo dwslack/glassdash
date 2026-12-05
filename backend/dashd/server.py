@@ -332,7 +332,7 @@ def create_app(
         except (WebSocketDisconnect, RuntimeError):
             pass
 
-    # Offline map files (see `just map-bc` / `just map-assets`). Served with HTTP Range
+    # Offline map files (see `just map` / `just map-assets`). Served with HTTP Range
     # support, which the PMTiles reader needs.
     if map_dir is not None:
         for sub, route in (("maps", "/tiles"), ("map-assets", "/map-assets")):

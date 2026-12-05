@@ -150,13 +150,15 @@ fi
 # repo copy has them; never overwrite settings, saved places or trips already on the Pi.
 if [ -d "$SRC/data" ]; then
   rsync -a --exclude tls/ --exclude 'trips*.db*' --exclude settings.json --exclude favorites.json \
-    --exclude 'nav/*.osm.pbf' "$SRC/data/" "$DATA/"
+    --exclude 'nav/*.osm.pbf' --exclude nav/osm/ "$SRC/data/" "$DATA/"
+  # offline.pmtiles (any list of regions, `just map bc ab`) replaces the old BC-only bc.pmtiles
+  [ -f "$DATA/maps/offline.pmtiles" ] && rm -f "$DATA/maps/bc.pmtiles" "$SRC/data/maps/bc.pmtiles"
   for f in settings.json favorites.json; do
     [ -f "$SRC/data/$f" ] && [ ! -f "$DATA/$f" ] && cp "$SRC/data/$f" "$DATA/$f"
   done
 fi
 chown -R glassdash:glassdash "$DATA"
-[ -f "$DATA/maps/bc.pmtiles" ] || warn "no $DATA/maps/bc.pmtiles: the map will show only the route (see docs/pi-setup.md)"
+[ -f "$DATA/maps/offline.pmtiles" ] || [ -f "$DATA/maps/bc.pmtiles" ] || warn "no $DATA/maps/offline.pmtiles: the map will show only the route (see docs/pi-setup.md)"
 [ -f "$DATA/nav/tiles.tar" ] || warn "no $DATA/nav/tiles.tar: Navigate will say routing data is missing"
 
 # ---------------------------------------------------------------------------------------------

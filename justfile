@@ -63,30 +63,44 @@ vehicles-check: check-venv
 build:
     cd frontend && npm run build
 
-# BC bounding box (lon/lat) for the offline map
-bc_bbox := "-139.1,48.2,-114.0,60.0"
-
 [private]
 check-pmtiles:
     @command -v pmtiles >/dev/null || { echo "error: needs the pmtiles CLI; on a Mac: brew install pmtiles" >&2; exit 1; }
 
-# Show how big the offline BC map download would be, without downloading
-map-bc-size build="": check-pmtiles
-    #!/usr/bin/env bash
-    set -euo pipefail
-    b="{{build}}"; [ -n "$b" ] || b=$(python3 -c 'import datetime as d; print((d.date.today()-d.timedelta(days=2)).strftime("%Y%m%d"))')
-    pmtiles extract "https://build.protomaps.com/$b.pmtiles" /tmp/bc-dryrun.pmtiles --bbox={{bc_bbox}} --dry-run
+# Map regions are short ids like bc, ab, wa. Default: bc. Add more in tools/regions.py.
+# List the regions the offline map and navigation can be built for
+regions:
+    @python3 tools/regions.py list
 
-# Download the offline BC street map (OpenStreetMap via Protomaps) to data/maps/bc.pmtiles
-map-bc build="": check-pmtiles
+# Show how big the offline street map for these regions would be, without downloading: just map-size bc ab
+map-size +regions="bc": check-pmtiles
     #!/usr/bin/env bash
     set -euo pipefail
-    b="{{build}}"; [ -n "$b" ] || b=$(python3 -c 'import datetime as d; print((d.date.today()-d.timedelta(days=2)).strftime("%Y%m%d"))')
+    python3 tools/regions.py check {{regions}} >/dev/null
+    b="${PMTILES_BUILD:-$(python3 -c 'import datetime as d; print((d.date.today()-d.timedelta(days=2)).strftime("%Y%m%d"))')}"
+    tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+    python3 tools/regions.py geojson {{regions}} >"$tmp/region.geojson"
+    pmtiles extract "https://build.protomaps.com/$b.pmtiles" "$tmp/dry.pmtiles" --region="$tmp/region.geojson" --dry-run
+
+# Writes data/maps/offline.pmtiles. PMTILES_BUILD=YYYYMMDD picks a Protomaps build (default: 2 days ago).
+# Download the offline street map (OpenStreetMap via Protomaps) for one or more regions: just map bc ab
+map +regions="bc": check-pmtiles
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ids="$(python3 tools/regions.py check {{regions}})"
+    b="${PMTILES_BUILD:-$(python3 -c 'import datetime as d; print((d.date.today()-d.timedelta(days=2)).strftime("%Y%m%d"))')}"
     mkdir -p data/maps
-    echo "extracting BC from Protomaps build $b"
-    pmtiles extract "https://build.protomaps.com/$b.pmtiles" data/maps/bc.pmtiles.part --bbox={{bc_bbox}}
-    mv data/maps/bc.pmtiles.part data/maps/bc.pmtiles
-    ls -lh data/maps/bc.pmtiles
+    python3 tools/regions.py geojson $ids >data/maps/region.geojson
+    echo "extracting: $ids, from Protomaps build $b"
+    pmtiles extract "https://build.protomaps.com/$b.pmtiles" data/maps/offline.pmtiles.part --region=data/maps/region.geojson
+    mv data/maps/offline.pmtiles.part data/maps/offline.pmtiles
+    echo "$ids" >data/maps/regions.txt
+    rm -f data/maps/bc.pmtiles   # the old single-region file, replaced by offline.pmtiles
+    ls -lh data/maps/offline.pmtiles
+
+# Old name, kept so existing notes work: same as `just map bc`
+map-bc:
+    just map bc
 
 # Download map label fonts and icons to data/map-assets (needed for street names)
 map-assets:
@@ -118,13 +132,40 @@ nav-setup: check-venv
     "{{py}}" -m pip install -q -e './backend[dev,nav]'
     @echo "nav engine installed. next: just nav-data"
 
-# Download BC from OpenStreetMap (about 1.25 GB) and build offline routing + place search into data/nav.
-# Takes roughly 15-40 min on a Mac and a few GB of RAM; re-run to refresh the map data.
-nav-data: nav-setup
-    mkdir -p data/nav
-    curl -L --fail -C - -o data/nav/bc.osm.pbf https://download.geofabrik.de/north-america/canada/british-columbia-latest.osm.pbf
-    cd backend && "{{py}}" -m dashd.nav.build ../data/nav/bc.osm.pbf ../data/nav
-    du -sh data/nav/*
+# Downloads each region from OpenStreetMap (BC is about 1.25 GB) into data/nav/osm/ and keeps it;
+# NAV_REFRESH=1 just nav-data bc ab fetches fresh copies. Two or more regions are merged first (needs: brew install osmium-tool).
+# Takes roughly 15-40 min per region on a Mac and a few GB of RAM; re-run to refresh the map data.
+# Build offline routing + place search into data/nav for one or more regions: just nav-data bc ab
+nav-data +regions="bc": nav-setup
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ids="$(python3 tools/regions.py check {{regions}})"
+    mkdir -p data/nav/osm
+    # An earlier BC-only build kept its download here; reuse it rather than fetch 1.25 GB again.
+    [ -f data/nav/bc.osm.pbf ] && [ ! -f data/nav/osm/bc.osm.pbf ] && mv data/nav/bc.osm.pbf data/nav/osm/bc.osm.pbf
+    files=()
+    while read -r id url; do
+      f="data/nav/osm/$id.osm.pbf"
+      if [ -f "$f" ] && [ -z "${NAV_REFRESH:-}" ]; then
+        echo "$id: using the copy downloaded $(date -r "$f" +%Y-%m-%d) (NAV_REFRESH=1 to fetch a fresh one)"
+      else
+        echo "downloading $id"
+        curl -L --fail -o "$f.part" "$url" && mv "$f.part" "$f"
+      fi
+      files+=("data/nav/osm/$id.osm.pbf")
+    done < <(python3 tools/regions.py pbf-urls $ids)
+    if [ "${#files[@]}" -gt 1 ]; then
+      command -v osmium >/dev/null || { echo "error: merging regions needs osmium-tool; on a Mac: brew install osmium-tool" >&2; exit 1; }
+      echo "merging ${#files[@]} regions"
+      osmium merge "${files[@]}" -o data/nav/osm/merged.osm.pbf --overwrite
+      pbf=data/nav/osm/merged.osm.pbf
+    else
+      pbf="${files[0]}"
+    fi
+    (cd backend && "{{py}}" -m dashd.nav.build "../$pbf" ../data/nav)
+    rm -f data/nav/osm/merged.osm.pbf
+    echo "$ids" >data/nav/regions.txt
+    du -sh data/nav/tiles.tar data/nav/places.db
 
 # HTTPS for the dash: the iPad only lets a page use the microphone over HTTPS.
 # Needs mkcert (brew install mkcert). Re-run if the Mac's name changes. Then restart dashd.
@@ -148,5 +189,15 @@ https-cert:
 # Copy the repo plus the map/nav data to the Pi (then on the Pi: cd glassdash && sudo ./pi/setup.sh).
 # Skips the venv, node_modules, the 1.25 GB OSM download and the Mac's HTTPS certificate.
 pi-push host="pi@glassdash.local":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # The Pi keeps two copies of the map data (~/glassdash/data, then /var/lib/glassdash after setup.sh).
+    need=$(python3 -c 'import os; print(sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk("data") if "/tls" not in r and "/osm" not in r for f in fs if not f.endswith(".osm.pbf")) // 1024)')
+    free=$(ssh "{{host}}" "df -Pk ~ | awk 'NR==2 {print \$4}'" 2>/dev/null || echo "")
+    if [ -n "$free" ] && [ "$free" -lt $((need * 2 + 4 * 1024 * 1024)) ]; then
+      echo "warning: the Pi has $((free / 1024)) MB free; the map/nav data here is $((need / 1024)) MB and the Pi keeps it twice" >&2
+      echo "         plus 4 GB headroom. Free space first, or build fewer regions." >&2
+      read -r -p "push anyway? [y/N] " ok; [ "$ok" = y ] || exit 1
+    fi
     rsync -av --exclude .git/ --exclude .venv/ --exclude frontend/node_modules/ --exclude frontend/dist/ \
-      --exclude 'data/nav/*.osm.pbf' --exclude data/tls/ --exclude 'data/trips*.db*' ./ "{{host}}:glassdash/"
+      --exclude 'data/nav/*.osm.pbf' --exclude data/nav/osm/ --exclude data/tls/ --exclude 'data/trips*.db*' ./ "{{host}}:glassdash/"

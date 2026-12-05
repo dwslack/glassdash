@@ -1,6 +1,8 @@
 """Build offline navigation data from an OSM extract (.osm.pbf).
 
-    python -m dashd.nav.build data/nav/bc.osm.pbf data/nav
+    python -m dashd.nav.build data/nav/osm/bc.osm.pbf data/nav
+
+`just nav-data bc ab` downloads the regions, merges them into one file and runs this.
 
 Makes data/nav/tiles.tar (Valhalla routing graph) and data/nav/places.db (search).
 Needs the [nav] extras: pyvalhalla and osmium. Run it on the Mac and copy data/nav
