@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import mimetypes
 import time
@@ -395,6 +396,18 @@ def create_app(
             raise HTTPException(404, "no certificate yet (run: just https-cert)")
         return Response(f.read_bytes(), media_type="application/x-x509-ca-cert")
 
+    @app.get("/legacy.appcache")
+    def legacy_appcache():
+        # Offline copy of the old-iPad gauges page. iOS 9 has no service workers, but it does have the
+        # (long-deprecated) application cache. The hash line changes whenever legacy.html does, which
+        # is what tells the iPad to fetch the new version.
+        page = frontend_dist / "legacy.html" if frontend_dist is not None else None
+        if page is None or not page.exists():
+            raise HTTPException(404, "no legacy.html in this build")
+        digest = hashlib.sha256(page.read_bytes()).hexdigest()[:16]
+        body = f"CACHE MANIFEST\n# {digest}\nCACHE:\n/legacy.html\n/icons/apple-touch-icon.png\nNETWORK:\n*\n"
+        return Response(body, media_type="text/cache-manifest", headers={"Cache-Control": "no-cache"})
+
     @app.get("/api/snapshot")
     def snapshot():
         return sig.snapshot()
@@ -525,11 +538,16 @@ def create_app(
 
     @app.websocket("/ws")
     async def ws(socket: WebSocket):
+        # ?hz=4 asks for fewer pushes: the old-iPad page (legacy.html) can't parse 20 a second.
+        try:
+            hz = min(PUSH_HZ, max(1.0, float(socket.query_params.get("hz", PUSH_HZ))))
+        except ValueError:
+            hz = PUSH_HZ
         await socket.accept()
         try:
             while True:
                 await socket.send_json(sig.snapshot())
-                await asyncio.sleep(1 / PUSH_HZ)
+                await asyncio.sleep(1 / hz)
         except (WebSocketDisconnect, RuntimeError):
             pass
 
