@@ -4,6 +4,8 @@ A DIY glass dash for a 2011 Chevy Silverado: gauges from the truck's CAN bus (OB
 
 > **Safety.** This is a hobby project, not automotive-grade software. Don't look at, tap or talk to the dash in ways that take your attention off the road: set routes and views while parked, and keep your eyes on traffic. Readings, alerts and PID formulas can be wrong (many signals are unverified guesses), so never rely on the dash instead of the truck's own gauges and warning lights. Clearing trouble codes erases freeze-frame data and resets emissions monitors; do it at your own risk, only when stopped, and only if you know what the code was. Wiring anything to the OBD port or the body bus is also at your own risk: a wrong connection or a terminator left on can upset the vehicle's modules. See [LICENSE](LICENSE): there is no warranty.
 
+Parts to order: [docs/parts.md](docs/parts.md).
+
 Licensed under the [MIT License](LICENSE). Want to add your vehicle? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Status: M0, simulator skeleton
